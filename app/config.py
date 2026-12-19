@@ -1,53 +1,96 @@
-from pydantic_settings import BaseSettings
+import os
+from functools import cached_property
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    database_hostname: str
-    database_port: str
-    database_password: str
-    database_name: str
-    database_username: str
+    """
+    Settings come from the environment (or .env locally). On the server they
+    are loaded from AWS SSM Parameter Store into the container's environment.
+    """
+
+    # ENV_FILE=/dev/null in compose.dev.yml keeps local runs from reading the real .env
+    model_config = SettingsConfigDict(env_file=os.getenv("ENV_FILE", ".env"), extra="ignore")
+
+    ENVIRONMENT: str = "development"  # development | staging | production
+    # New records default to this YMR year; bump each December (or mark it in the editions table)
+    CURRENT_EDITION: int = 2026
+
+    # --- Database -------------------------------------------------------
+    # Preferred: one URL, e.g. postgresql://user:pass@host/db?sslmode=require
+    DATABASE_URL: str = ""
+    # Legacy split settings (still read so existing .env files keep working)
+    database_hostname: str = ""
+    database_port: str = "5432"
+    database_password: str = ""
+    database_name: str = ""
+    database_username: str = ""
+
+    # --- Auth -----------------------------------------------------------
     secret_key: str
-    algorithm: str
-    access_token_expire_minutes: int
-    AWS_ACCESS_KEY: str
-    AWS_SECRET_KEY: str
-    AWS_REGION: str
-    S3_BUCKET: str
+    algorithm: str = "HS256"
+    access_token_expire_minutes: int = 720
+    SETUP_LINK_TTL_HOURS: int = 72
+    PUBLIC_SITE_URL: str = "https://www.ymrcounselling.com"
+
+    # Comma-separated list of origins allowed to call the API from a browser
+    CORS_ORIGINS: str = "http://localhost:8080,http://localhost:5174,https://www.ymrcounselling.com,https://ymrcounselling.com"
+    # Optional regex for preview deployments, e.g. ^https://ymr-counselling-.*\.vercel\.app$
+    CORS_ORIGIN_REGEX: str = ""
+
+    # --- AWS (form images) ----------------------------------------------
+    AWS_ACCESS_KEY: str = ""
+    AWS_SECRET_KEY: str = ""
+    AWS_REGION: str = "us-east-1"
+    S3_BUCKET: str = ""
+
+    # --- AI extraction --------------------------------------------------
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
-    AI_MODEL_PROVIDER: str = "openai" # gemini, openai, anthropic
-    
-    @property
-    def BUCKET_NAME(self) -> str:
-        """Return S3_BUCKET as BUCKET_NAME for compatibility"""
-        return self.S3_BUCKET
-    
-    # Email Provider Settings
-    EMAIL_PROVIDER: str = "termii"  # aws_ses or termii
+    AI_MODEL_PROVIDER: str = "openai"  # gemini, openai, anthropic
+
+    # --- Notifications (rebuilt last; kept so the old code still imports) --
+    EMAIL_PROVIDER: str = "termii"
     TERMII_API_KEY: str = ""
     TERMII_SENDER_ID: str = ""
-    TERMII_EMAIL_CONFIG_ID: str = ""  # Email configuration ID from Termii dashboard
+    TERMII_EMAIL_CONFIG_ID: str = ""
     DEFAULT_FROM_EMAIL: str = ""
-    
-    # Discipleship Program Settings
-    TELEGRAM_LINK: str = "https://t.me/ymr_new_army_2025"  # Telegram group link for New Army Equipping program
-
-    
-    # SMS Provider Settings
-    SMS_PROVIDER: str = "termii"  # termii or twilio
+    TELEGRAM_LINK: str = ""
+    SMS_PROVIDER: str = "termii"
     TWILIO_ACCOUNT_SID: str = ""
     TWILIO_AUTH_TOKEN: str = ""
     TWILIO_PHONE_NUMBER: str = ""
-    
-    # WhatsApp Provider Settings
-    WHATSAPP_PROVIDER: str = "termii"  # termii or twilio
+    WHATSAPP_PROVIDER: str = "termii"
 
+    @property
+    def BUCKET_NAME(self) -> str:
+        return self.S3_BUCKET
 
-    class Config:
-        env_file = ".env"
-        extra = "ignore"
+    @cached_property
+    def database_url(self) -> str:
+        if self.DATABASE_URL:
+            url = self.DATABASE_URL
+        else:
+            host = self.database_hostname
+            port = f":{self.database_port}" if self.database_port and ":" not in host else ""
+            url = f"postgresql://{self.database_username}:{self.database_password}@{host}{port}/{self.database_name}"
+            # The legacy settings always pointed at Neon, which requires TLS
+            if "neon.tech" in host:
+                url += "?sslmode=require"
+        # SQLAlchemy wants the explicit driver name
+        if url.startswith("postgres://"):
+            url = "postgresql://" + url[len("postgres://") :]
+        return url
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT == "production"
 
 
 settings = Settings()

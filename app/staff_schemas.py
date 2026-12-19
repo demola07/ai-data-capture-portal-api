@@ -1,0 +1,144 @@
+"""Request/response shapes for sign-in, staff and editions. Field names match the portal's types."""
+from datetime import date, datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from .utils.auth import Role
+
+StaffStatus = Literal["pending", "active", "deactivated"]
+
+
+class StaffOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    email: str  # not EmailStr: stored addresses (incl. legacy ones) must never break a response
+    phone_number: Optional[str] = None
+    gender: Optional[str] = None
+    role: Role
+    status: StaffStatus
+    state: Optional[str] = None
+    country: Optional[str] = None
+    denomination: Optional[str] = None
+    years_of_experience: int = 0
+    has_certification: bool = False
+    specialties: list[str] = []
+    editions: list[int] = Field(default_factory=list, validation_alias="edition_years")
+    will_attend: bool = True
+    avatar_url: Optional[str] = Field(default=None, validation_alias="profile_image_url")
+    has_password: bool = False
+    created_at: datetime
+    last_active_at: Optional[datetime] = None
+
+    @classmethod
+    def of(cls, staff) -> "StaffOut":
+        out = cls.model_validate(staff)
+        out.has_password = bool(staff.password)
+        return out
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: datetime
+    user: StaffOut
+
+
+def _password_rules(v: str) -> str:
+    if len(v) < 8:
+        raise ValueError("Use at least 8 characters")
+    if len(v.encode()) > 72:  # bcrypt ignores anything past 72 bytes
+        raise ValueError("Use at most 72 characters")
+    return v
+
+
+class SignupIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone_number: Optional[str] = Field(default=None, max_length=30)
+    password: str
+    gender: Optional[Literal["Male", "Female"]] = None
+    state: Optional[str] = Field(default=None, max_length=60)
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, v: str) -> str:
+        return _password_rules(v)
+
+
+class ApplicationIn(BaseModel):
+    """Public 'join the counselling team' form."""
+
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone_number: Optional[str] = Field(default=None, max_length=30)
+    gender: Optional[Literal["Male", "Female"]] = None
+    state: Optional[str] = Field(default=None, max_length=60)
+    country: Optional[str] = Field(default="Nigeria", max_length=60)
+    denomination: Optional[str] = Field(default=None, max_length=100)
+    years_of_experience: int = Field(default=0, ge=0, le=80)
+    has_certification: bool = False
+    specialties: list[str] = Field(default_factory=list, max_length=12)
+    will_attend: bool = True
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def _check_password(cls, v: str) -> str:
+        return _password_rules(v)
+
+
+class SetupPasswordIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, v: str) -> str:
+        return _password_rules(v)
+
+
+class StaffUpdateIn(BaseModel):
+    """What a super admin may change on someone's account."""
+
+    role: Optional[Role] = None
+    status: Optional[StaffStatus] = None
+    name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    phone_number: Optional[str] = Field(default=None, max_length=30)
+    specialties: Optional[list[str]] = Field(default=None, max_length=12)
+    editions: Optional[list[int]] = None
+
+
+class InviteIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    role: Role = Role.USER
+
+
+class SetupLinkOut(BaseModel):
+    url: str
+    expires_at: datetime
+
+
+class InviteOut(BaseModel):
+    staff: StaffOut
+    setup_link: SetupLinkOut
+
+
+class EditionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    year: int
+    number: int
+    theme: str
+    starts_on: date
+    ends_on: date
+    venue: Optional[str] = None
+    flyer_url: Optional[str] = None
+    is_current: bool

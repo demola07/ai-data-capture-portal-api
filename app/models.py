@@ -1,12 +1,78 @@
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, TIMESTAMP, text, Text, Enum as SQLAlchemyEnum
+from sqlalchemy import ARRAY, Column, Date, Integer, String, Boolean, ForeignKey, TIMESTAMP, text, Text, Enum as SQLAlchemyEnum
 from sqlalchemy.orm import relationship
 from .database import Base
 from . import utils
+from .config import settings
+
+ROLE_ENUM = SQLAlchemyEnum(utils.Role, name="role", values_callable=lambda x: [e.value for e in x], create_type=False)
+
+
+class Edition(Base):
+    """One YMR year. Every convert and counsellee belongs to an edition."""
+    __tablename__ = "editions"
+
+    year = Column(Integer, primary_key=True, autoincrement=False)
+    number = Column(Integer, nullable=False, unique=True)
+    theme = Column(String, nullable=False)
+    starts_on = Column(Date, nullable=False)
+    ends_on = Column(Date, nullable=False)
+    venue = Column(String, nullable=True)
+    flyer_url = Column(String, nullable=True)
+    is_current = Column(Boolean, nullable=False, server_default="false")
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class Staff(Base):
+    """Everyone who can sign in to the portal. Replaces the separate users and counsellors logins."""
+    __tablename__ = "staff"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=False)
+    email = Column(String, nullable=False, unique=True)  # always stored lower-case
+    password = Column(String, nullable=True)  # bcrypt hash; null until set
+    phone_number = Column(String, nullable=True)
+    gender = Column(String, nullable=True)
+    role = Column(ROLE_ENUM, nullable=False, server_default="user")
+    status = Column(String, nullable=False, server_default="pending")  # pending | active | deactivated
+    country = Column(String, nullable=True)
+    state = Column(String, nullable=True)
+    date_of_birth = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    denomination = Column(String, nullable=True)
+    years_of_experience = Column(Integer, nullable=False, server_default="0")
+    has_certification = Column(Boolean, nullable=False, server_default="false")
+    specialties = Column(ARRAY(String), nullable=False, server_default="{}")
+    will_attend = Column(Boolean, nullable=False, server_default="true")
+    is_available_for_training = Column(Boolean, nullable=False, server_default="true")
+    profile_image_url = Column(String, nullable=True)
+    certificates = Column(String, nullable=True)  # JSON array of S3 URLs
+    setup_token_hash = Column(String, nullable=True)
+    setup_token_expires_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    token_version = Column(Integer, nullable=False, server_default="0")  # bump to sign out everywhere
+    last_active_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    legacy_user_id = Column(Integer, nullable=True)
+    legacy_counsellor_id = Column(Integer, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+
+    editions = relationship("StaffEdition", cascade="all, delete-orphan", lazy="selectin")
+
+    @property
+    def edition_years(self) -> list[int]:
+        return sorted(e.edition for e in self.editions)
+
+
+class StaffEdition(Base):
+    __tablename__ = "staff_editions"
+
+    staff_id = Column(Integer, ForeignKey("staff.id", ondelete="CASCADE"), primary_key=True)
+    edition = Column(Integer, ForeignKey("editions.year"), primary_key=True)
+
 
 class Convert(Base):
     __tablename__ = "converts"
 
     id = Column(Integer, primary_key=True, nullable=False, autoincrement=True)
+    edition = Column(Integer, ForeignKey("editions.year"), nullable=False, index=True, default=lambda: settings.CURRENT_EDITION)
     name = Column(String, nullable=True)
     gender = Column(String, nullable=True)
     email = Column(String, nullable=True)
@@ -31,6 +97,7 @@ class Counsellee(Base):
     __tablename__ = "counsellee"
 
     id = Column(Integer, primary_key=True, nullable=False, autoincrement=True)
+    edition = Column(Integer, ForeignKey("editions.year"), nullable=False, index=True, default=lambda: settings.CURRENT_EDITION)
     name = Column(String, nullable=True)
     gender = Column(String, nullable=True)
     email = Column(String, nullable=True, unique=True)
@@ -54,6 +121,7 @@ class Counsellee(Base):
                         nullable=False, server_default=text('now()'))
     
 class Counsellor(Base):
+    """Legacy (2024-2025). Kept read-only until staff is verified in production; see Staff."""
     __tablename__ = "counsellors"
 
     id = Column(Integer, primary_key=True, nullable=False, autoincrement=True)
@@ -80,6 +148,7 @@ class Counsellor(Base):
 
 
 class User(Base):
+    """Legacy (2024-2025). Kept read-only until staff is verified in production; see Staff."""
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, nullable=False)
     email = Column(String, nullable=False, unique=True)

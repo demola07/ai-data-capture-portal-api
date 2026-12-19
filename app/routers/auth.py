@@ -1,89 +1,117 @@
-from fastapi import APIRouter, Depends, status, HTTPException, Response
+"""Sign-in, sign-up (pending approval), password change and one-time setup links."""
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security.oauth2 import OAuth2PasswordRequestForm
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import database, schemas, models, utils, oauth2
+from .. import models, oauth2, utils
+from ..config import settings
+from ..database import get_db
+from ..staff_schemas import ChangePasswordIn, LoginResponse, SetupPasswordIn, SignupIn, StaffOut
+from ..utils.rate_limit import client_ip, login_limiter, public_form_limiter
 
-router = APIRouter(tags=['Authentication'])
+router = APIRouter(tags=["Authentication"])
+
+# A real bcrypt hash, so a login for an unknown email costs the same time as a wrong password
+_DUMMY_HASH = utils.hash("not-a-real-password-for-timing")
 
 
-@router.post('/login', response_model=schemas.Token)
-def login(user_credentials: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(database.get_db)):
-    import json
-    
-    # Try to find user first
-    user = db.query(models.User).filter(
-        models.User.email == user_credentials.username).first()
-    
-    if user:
-        # User login flow
-        if not utils.verify(user_credentials.password, user.password):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail=f"Invalid Credentials")
-        
-        # Create unified user response
-        unified_user = schemas.UnifiedUserResponse(
-            id=user.id,
-            email=user.email,
-            created_at=user.created_at,
-            role=user.role,
-            is_active=True
-        )
-        access_token = oauth2.create_access_token(data={ "user_id": user.id, "user_role": user.role })
-        
-        return { "access_token": access_token, "token_type": "bearer", "user": unified_user.model_dump() }
-    
-    # Try to find counsellor
-    counsellor = db.query(models.Counsellor).filter(
-        models.Counsellor.email == user_credentials.username).first()
-    
-    if counsellor:
-        # Counsellor login flow
-        if not counsellor.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is not activated. Please contact administrator.")
-        
-        if not counsellor.password:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Password not set. Please set up your password first using the setup password option.")
-        
-        if not utils.verify(user_credentials.password, counsellor.password):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail=f"Invalid Credentials")
-        
-        # Create unified user response with counsellor data
-        certificates_list = json.loads(counsellor.certificates) if counsellor.certificates else None
-        
-        unified_user = schemas.UnifiedUserResponse(
-            id=counsellor.id,
-            email=counsellor.email,
-            created_at=counsellor.created_at,
-            role=counsellor.role,
-            name=counsellor.name,
-            phone_number=counsellor.phone_number,
-            gender=counsellor.gender,
-            country=counsellor.country,
-            state=counsellor.state,
-            date_of_birth=counsellor.date_of_birth,
-            address=counsellor.address,
-            years_of_experience=counsellor.years_of_experience,
-            has_certification=counsellor.has_certification,
-            denomination=counsellor.denomination,
-            will_attend_ymr=counsellor.will_attend_ymr,
-            is_available_for_training=counsellor.is_available_for_training,
-            profile_image_url=counsellor.profile_image_url,
-            certificates=certificates_list,
-            is_active=counsellor.is_active
-        )
-        
-        access_token = oauth2.create_access_token(
-            data={ "counsellor_id": counsellor.id, "counsellor_email": counsellor.email, "user_role": counsellor.role }
-        )
-        
-        return { "access_token": access_token, "token_type": "bearer", "user": unified_user.model_dump() }
-    
-    # Neither user nor counsellor found
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN, detail=f"Invalid Credentials")
+def _login_response(staff: models.Staff) -> LoginResponse:
+    token, expires = oauth2.create_access_token(staff)
+    return LoginResponse(access_token=token, expires_at=expires, user=StaffOut.of(staff))
+
+
+@router.post("/login", response_model=LoginResponse)
+def login(request: Request, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    email = form.username.strip().lower()
+    login_limiter.check(f"{client_ip(request)}:{email}")
+
+    staff = db.scalar(select(models.Staff).where(models.Staff.email == email))
+    ok = utils.verify(form.password, staff.password if staff and staff.password else _DUMMY_HASH)
+    if not staff or not staff.password or not ok:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="That email and password don't match our records.")
+    # Only reveal the account state once the password is proven
+    if staff.status == "pending":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your account is awaiting approval by a super admin.")
+    if staff.status == "deactivated":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated. Contact the team lead.")
+
+    staff.last_active_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(staff)
+    return _login_response(staff)
+
+
+@router.get("/auth/me", response_model=StaffOut)
+def me(current_user: models.Staff = Depends(oauth2.get_current_user)):
+    return StaffOut.of(current_user)
+
+
+@router.post("/auth/signup", status_code=status.HTTP_201_CREATED, response_model=StaffOut)
+def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
+    """Request portal access. New accounts are counsellors (`user`) and stay pending until a super admin approves."""
+    public_form_limiter.check(f"signup:{client_ip(request)}")
+    email = body.email.lower()
+    staff = db.scalar(select(models.Staff).where(models.Staff.email == email))
+
+    if staff is not None:
+        # Someone who applied through the public "join the team" form can claim their application here
+        if staff.status == "pending" and not staff.password:
+            staff.password = utils.hash(body.password)
+            staff.name = staff.name or body.name
+            staff.phone_number = staff.phone_number or body.phone_number
+            db.commit()
+            db.refresh(staff)
+            return StaffOut.of(staff)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
+
+    staff = models.Staff(
+        name=body.name.strip(),
+        email=email,
+        password=utils.hash(body.password),
+        phone_number=body.phone_number,
+        gender=body.gender,
+        state=body.state,
+        role=utils.Role.USER,  # never taken from the request
+        status="pending",
+    )
+    staff.editions = [models.StaffEdition(edition=settings.CURRENT_EDITION)]
+    db.add(staff)
+    db.commit()
+    db.refresh(staff)
+    return StaffOut.of(staff)
+
+
+@router.post("/auth/change-password", response_model=LoginResponse)
+def change_password(body: ChangePasswordIn, current_user: models.Staff = Depends(oauth2.get_current_user), db: Session = Depends(get_db)):
+    if not current_user.password or not utils.verify(body.current_password, current_user.password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Your current password is incorrect.")
+    current_user.password = utils.hash(body.new_password)
+    current_user.token_version += 1  # signs out every other device
+    db.commit()
+    db.refresh(current_user)
+    return _login_response(current_user)
+
+
+@router.post("/auth/setup-password", response_model=LoginResponse)
+def setup_password(body: SetupPasswordIn, request: Request, db: Session = Depends(get_db)):
+    """Set a password from a one-time link a super admin created (invites and approvals)."""
+    public_form_limiter.check(f"setup:{client_ip(request)}")
+    staff = db.scalar(select(models.Staff).where(models.Staff.setup_token_hash == oauth2.hash_setup_token(body.token)))
+    now = datetime.now(timezone.utc)
+    if staff is None or staff.setup_token_expires_at is None or staff.setup_token_expires_at < now:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This link is invalid or has expired. Ask a super admin for a new one.")
+    if staff.status != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account isn't active yet.")
+
+    staff.password = utils.hash(body.password)
+    staff.setup_token_hash = None
+    staff.setup_token_expires_at = None
+    staff.token_version += 1
+    staff.last_active_at = now
+    db.commit()
+    db.refresh(staff)
+    return _login_response(staff)
+

@@ -1,0 +1,178 @@
+"""Sign-in, roles and the three holes closed in 3.0."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app import models, oauth2
+
+
+# ---- the old holes are gone ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("post", "/api/users/register"),  # created accounts with any role, no login
+        ("post", "/api/counsellors/setup-password"),  # set anyone's first password
+        ("post", "/api/notifications/sms"),  # any signed-in user could send
+        ("post", "/api/notifications/email"),
+        ("post", "/api/templates/"),
+    ],
+)
+def test_removed_endpoints_are_gone(client, method, path):
+    r = getattr(client, method)(path, json={"email": "x@y.z", "password": "whatever123", "role": "super-admin"})
+    assert r.status_code == 404
+
+
+def test_signup_cannot_choose_a_role_and_starts_pending(client, db):
+    r = client.post(
+        "/api/auth/signup",
+        json={"name": "Eager Person", "email": "Eager@Example.com", "password": "longenough1", "role": "super-admin"},
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["role"] == "user" and body["status"] == "pending" and body["email"] == "eager@example.com"
+
+    r = client.post("/api/login", data={"username": "eager@example.com", "password": "longenough1"})
+    assert r.status_code == 403 and "awaiting approval" in r.json()["detail"]
+
+
+def test_login_errors_do_not_reveal_which_emails_exist(client, make_staff):
+    staff, _ = make_staff("admin")
+    wrong = client.post("/api/login", data={"username": staff.email, "password": "nope-nope-nope"})
+    unknown = client.post("/api/login", data={"username": "nobody@ymrtest.org", "password": "nope-nope-nope"})
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+
+
+def test_pending_status_only_revealed_after_correct_password(client, make_staff):
+    staff, _ = make_staff("user", status="pending")
+    r = client.post("/api/login", data={"username": staff.email, "password": "wrong-password"})
+    assert r.status_code == 401
+
+
+def test_login_is_rate_limited(client, make_staff):
+    staff, _ = make_staff("user")
+    codes = [client.post("/api/login", data={"username": staff.email, "password": "bad-password"}).status_code for _ in range(11)]
+    assert codes[:10] == [401] * 10 and codes[10] == 429
+
+
+# ---- roles -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("role,expected", [("user", 403), ("admin", 403), ("super-admin", 200)])
+def test_only_super_admins_change_access(client, make_staff, login, role, expected):
+    actor, pw = make_staff(role)
+    target, _ = make_staff("user", status="pending")
+    r = client.patch(f"/api/staff/{target.id}", json={"status": "active"}, headers=login(actor.email, pw))
+    assert r.status_code == expected
+
+
+def test_counsellors_cannot_list_the_team(client, make_staff, login):
+    actor, pw = make_staff("user")
+    assert client.get("/api/staff", headers=login(actor.email, pw)).status_code == 403
+
+
+def test_approval_lets_someone_sign_in(client, make_staff, login):
+    admin, pw = make_staff("super-admin")
+    pending, ppw = make_staff("user", status="pending")
+    assert client.patch(f"/api/staff/{pending.id}", json={"status": "active"}, headers=login(admin.email, pw)).status_code == 200
+    assert client.post("/api/login", data={"username": pending.email, "password": ppw}).status_code == 200
+
+
+def test_role_change_signs_the_person_out(client, make_staff, login):
+    admin, pw = make_staff("super-admin")
+    target, tpw = make_staff("admin")
+    old = login(target.email, tpw)
+    assert client.get("/api/auth/me", headers=old).status_code == 200
+    client.patch(f"/api/staff/{target.id}", json={"role": "user"}, headers=login(admin.email, pw))
+    assert client.get("/api/auth/me", headers=old).status_code == 401
+    assert client.get("/api/auth/me", headers=login(target.email, tpw)).json()["role"] == "user"
+
+
+def test_super_admin_cannot_lock_themselves_out(client, make_staff, login):
+    admin, pw = make_staff("super-admin")
+    r = client.patch(f"/api/staff/{admin.id}", json={"role": "user"}, headers=login(admin.email, pw))
+    assert r.status_code == 400
+
+
+def test_deactivated_tokens_stop_working(client, make_staff, login):
+    admin, pw = make_staff("super-admin")
+    target, tpw = make_staff("user")
+    old = login(target.email, tpw)
+    client.patch(f"/api/staff/{target.id}", json={"status": "deactivated"}, headers=login(admin.email, pw))
+    assert client.get("/api/auth/me", headers=old).status_code == 401
+
+
+def test_legacy_record_routes_require_sign_in(client):
+    assert client.get("/api/converts/").status_code == 401
+    assert client.get("/api/counsellee/").status_code == 401
+
+
+# ---- invites and setup links --------------------------------------------------
+
+
+def test_invite_gives_a_single_use_setup_link(client, make_staff, login):
+    admin, pw = make_staff("super-admin")
+    r = client.post("/api/staff/invite", json={"name": "New Admin", "email": "newadmin@ymrtest.org", "role": "admin"}, headers=login(admin.email, pw))
+    assert r.status_code == 201, r.text
+    token = r.json()["setup_link"]["url"].split("token=")[1]
+
+    r = client.post("/api/auth/setup-password", json={"token": token, "password": "brand-new-password"})
+    assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
+    assert client.post("/api/auth/setup-password", json={"token": token, "password": "another-password"}).status_code == 400
+    assert client.post("/api/login", data={"username": "newadmin@ymrtest.org", "password": "brand-new-password"}).status_code == 200
+
+
+def test_expired_setup_links_are_refused(client, make_staff, db):
+    staff, _ = make_staff("user", password=None)
+    token, token_hash, _ = oauth2.new_setup_token()
+    row = db.get(models.Staff, staff.id)
+    row.setup_token_hash = token_hash
+    row.setup_token_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db.commit()
+    assert client.post("/api/auth/setup-password", json={"token": token, "password": "whatever-password"}).status_code == 400
+
+
+def test_change_password_signs_out_other_devices(client, make_staff, login):
+    staff, pw = make_staff("user")
+    first = login(staff.email, pw)
+    r = client.post("/api/auth/change-password", json={"current_password": pw, "new_password": "a-better-password"}, headers=first)
+    assert r.status_code == 200
+    assert client.get("/api/auth/me", headers=first).status_code == 401
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).status_code == 200
+
+
+# ---- public forms ------------------------------------------------------------
+
+
+def test_applications_do_not_reveal_existing_emails(client, make_staff, db):
+    existing, _ = make_staff("admin")
+    a = client.post("/api/public/counsellor-applications", json={"name": "Someone", "email": existing.email})
+    b = client.post("/api/public/counsellor-applications", json={"name": "Brand New", "email": "fresh-applicant@ymrtest.org", "specialties": ["Grief"]})
+    assert a.status_code == b.status_code == 202 and a.json() == b.json()
+    applicant = db.query(models.Staff).filter_by(email="fresh-applicant@ymrtest.org").one()
+    assert applicant.status == "pending" and applicant.role.value == "user" and applicant.password is None
+
+
+def test_applicant_can_claim_their_application_with_signup(client):
+    client.post("/api/public/counsellor-applications", json={"name": "Claimer", "email": "claimer@ymrtest.org"})
+    r = client.post("/api/auth/signup", json={"name": "Claimer", "email": "claimer@ymrtest.org", "password": "claim-password"})
+    assert r.status_code == 201 and r.json()["status"] == "pending"
+    again = client.post("/api/auth/signup", json={"name": "Claimer", "email": "claimer@ymrtest.org", "password": "steal-password"})
+    assert again.status_code == 409
+
+
+# ---- browser access ------------------------------------------------------------
+
+
+def test_cors_only_allows_listed_sites(client):
+    ok = client.options("/api/editions", headers={"Origin": "http://localhost:8080", "Access-Control-Request-Method": "GET"})
+    bad = client.options("/api/editions", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
+    assert ok.headers.get("access-control-allow-origin") == "http://localhost:8080"
+    assert "access-control-allow-origin" not in bad.headers
+
+
+def test_editions_are_public(client):
+    r = client.get("/api/editions")
+    assert r.status_code == 200 and r.json()[0]["year"] == 2026 and r.json()[0]["is_current"] is True

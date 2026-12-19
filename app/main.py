@@ -1,56 +1,57 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import logging
 import time
 import os
 from datetime import datetime
 
-from .routers import convert, user, auth, counsellor, counsellee, upload, capture, notifications, templates, stats
+from .config import settings
+from .routers import auth, staff, editions, convert, counsellee, upload, capture, stats
 from .database import engine
 from sqlalchemy import text
-# from . import models
 
-# models.Base.metadata.create_all(bind=engine)
-app = FastAPI(redirect_slashes=False)
+logger = logging.getLogger("ymr")
 
-origins = ["*"]
-# origins = [
-#     "https://ymr-counselling.vercel.app/",
-#     "https://www.ymrcounselling.com",
-#     "https://ymrcounselling.com",
-#     "http://localhost:8080",
-#     "http://localhost:8080/"
-#     "https://*.lovableproject.com"
-#     "https://*.lovable.app"
-# ]
+# Interactive API docs only outside production
+app = FastAPI(
+    title="YMR Counselling API",
+    version="3.0.0",
+    redirect_slashes=False,
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None,
+    openapi_url=None if settings.is_production else "/openapi.json",
+)
 
+# Only the portal's own sites may call the API from a browser.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=settings.cors_origins,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
+    allow_credentials=False,  # bearer tokens, no cookies
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 api_router = APIRouter(prefix="/api")
 
 api_router.include_router(auth.router)
-api_router.include_router(user.router)
+api_router.include_router(staff.router)
+api_router.include_router(editions.router)
 api_router.include_router(convert.router)
-api_router.include_router(counsellor.router)
 api_router.include_router(counsellee.router)
 api_router.include_router(upload.router)
 api_router.include_router(capture.router)
-api_router.include_router(notifications.router)
-api_router.include_router(templates.router)
 api_router.include_router(stats.router)
-
+# Removed in 3.0: users (open registration), counsellors (public password setup),
+# notifications and templates (any signed-in user could send). Notifications
+# return in a later phase behind the super-admin permission.
 
 app.include_router(api_router)
 
 @app.get("/")
 def read_root():
-    return {"Hello": "World - YMR IS HERE - THE FLOODGATES ARE OPEN!!!"}
+    return {"service": "ymr-counselling-api", "status": "ok"}
 
 
 # Health Check Endpoints for Kubernetes
@@ -64,7 +65,7 @@ def health_check():
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),
         "service": "ai-data-capture-portal",
-        "version": "1.0.1"
+        "version": "3.0.0"
     }
 
 
@@ -113,7 +114,8 @@ def readiness_check():
         
     except Exception as e:
         # Database or other dependency failed
-        checks["database"] = f"failed: {str(e)}"
+        logger.warning("readiness check failed: %s", e)
+        checks["database"] = "failed"
         
         # Return 503 Service Unavailable if not ready
         return JSONResponse(
@@ -122,7 +124,6 @@ def readiness_check():
                 "status": "not_ready",
                 "timestamp": datetime.utcnow().isoformat(),
                 "checks": checks,
-                "error": str(e)
             }
         )
 
@@ -158,12 +159,13 @@ def detailed_health_status():
             db_status = "connected"
     except Exception as e:
         db_status = "failed"
-        db_error = str(e)
+        db_error = "unavailable"
+        logger.warning("status check failed: %s", e)
         db_version = None
     
     return {
         "service": "ai-data-capture-portal",
-        "version": "1.0.0",
+        "version": "3.0.0",
         "status": "healthy" if db_status == "connected" else "degraded",
         "timestamp": datetime.utcnow().isoformat(),
         "uptime": {
@@ -171,10 +173,7 @@ def detailed_health_status():
             "human_readable": f"{int(uptime // 3600)}h {int((uptime % 3600) // 60)}m {int(uptime % 60)}s"
         },
         "startup_time": datetime.fromtimestamp(start_time).isoformat(),
-        "environment": {
-            "python_version": os.sys.version,
-            "environment": os.getenv("ENVIRONMENT", "development")
-        },
+        "environment": settings.ENVIRONMENT,
         "dependencies": {
             "database": {
                 "status": db_status,

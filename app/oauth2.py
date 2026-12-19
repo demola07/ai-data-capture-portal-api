@@ -1,111 +1,98 @@
-from fastapi import Depends, status, HTTPException, Request
-from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
-from jose import JWTError, jwt
+"""
+Tokens and the dependencies that protect routes.
+
+Every route that needs a signed-in person depends on `get_current_user`
+(returns an active Staff) or on `require(Permission.X)`, which also checks the
+role. Roles and permissions live in app/permissions.py.
+"""
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from . import schemas, database, models
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import OAuth2PasswordBearer
+from jose import JWTError, jwt
+from sqlalchemy.orm import Session
+
+from . import database, models
 from .config import settings
-from . import utils
+from .permissions import Permission, has_permission
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl='login')
-
-def optional_oauth2_scheme(request: Request):
-    # Check if Authorization header is present
-    authorization: str = request.headers.get("Authorization")
-    
-    # If no Authorization header is provided, return None
-    if authorization is None:
-        return None
-    
-    # If Authorization header is present, extract the token
-    token = authorization.split(" ")[1] if authorization.startswith("Bearer ") else None
-    return token
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login")
 
 SECRET_KEY = settings.secret_key
 ALGORITHM = settings.algorithm
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 
-
-def create_access_token(data: dict):
-    to_encode = data.copy()
-
-    # expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
-
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-
-    return encoded_jwt
+_credentials_error = HTTPException(
+    status_code=status.HTTP_401_UNAUTHORIZED,
+    detail="Could not validate credentials",
+    headers={"WWW-Authenticate": "Bearer"},
+)
 
 
-def verify_access_token(token: str, credentials_exception):
+def create_access_token(staff: models.Staff) -> tuple[str, datetime]:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    claims = {
+        "sub": str(staff.id),
+        "role": staff.role.value if hasattr(staff.role, "value") else staff.role,
+        "ver": staff.token_version,
+        "exp": expires,
+    }
+    return jwt.encode(claims, SECRET_KEY, algorithm=ALGORITHM), expires
+
+
+def _staff_from_token(token: str, db: Session) -> models.Staff:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        
-        # Check for user_id (regular user) or counsellor_email (counsellor)
-        user_id = payload.get("user_id")
-        counsellor_id = payload.get("counsellor_id")
-        counsellor_email = payload.get("counsellor_email")
-        role = payload.get("user_role")
-        
-        if role is None:
-            raise credentials_exception
-        
-        # For users, we need user_id
-        if user_id:
-            token_data = schemas.TokenData(id=str(user_id), role=role)
-        # For counsellors, we use email as identifier
-        elif counsellor_email:
-            token_data = schemas.TokenData(id=None, role=role, email=counsellor_email)
-        else:
-            raise credentials_exception
-            
-    except JWTError:
-        raise credentials_exception
+        staff_id = int(payload["sub"])
+        version = int(payload.get("ver", -1))
+    except (JWTError, KeyError, ValueError, TypeError):
+        raise _credentials_error from None
 
-    return token_data
+    staff = db.get(models.Staff, staff_id)
+    # Role changes, deactivation and password changes take effect immediately:
+    # the role is always read from the database, and old tokens stop working
+    # when token_version is bumped.
+    if staff is None or staff.status != "active" or staff.token_version != version:
+        raise _credentials_error
+    return staff
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(database.get_db)):
-    credentials_exception = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                                          detail=f"Could not validate credentials", headers={"WWW-Authenticate": "Bearer"})
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(database.get_db)) -> models.Staff:
+    return _staff_from_token(token, db)
 
-    token_data = verify_access_token(token, credentials_exception)
 
-    # Check if it's a counsellor token (has email)
-    if token_data.email:
-        counsellor = db.query(models.Counsellor).filter(models.Counsellor.email == token_data.email).first()
-        if counsellor is None:
-            raise credentials_exception
-        counsellor.role = utils.Role(counsellor.role)
-        return counsellor
-    
-    # Otherwise it's a regular user token (has id)
-    if token_data.id:
-        user = db.query(models.User).filter(models.User.id == token_data.id).first()
-        if user is None:
-            raise credentials_exception
-        user.role = utils.Role(user.role)
-        return user
-    
-    raise credentials_exception
-
-# New function: Allow optional authentication
-def get_current_user_if_available(
-    token: Optional[str] = Depends(optional_oauth2_scheme),
-    db: Session = Depends(database.get_db),
-):
+def get_current_user_if_available(request: Request, db: Session = Depends(database.get_db)) -> Optional[models.Staff]:
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return None
     try:
-         # If token is None, return None (unauthenticated user)
-        if token is None:
-            return None
-        
-        # Attempt to verify and fetch the user
-        return get_current_user(token, db)
-    except HTTPException as e:
-        if e.status_code == status.HTTP_401_UNAUTHORIZED:
-            # Return None if the credentials are invalid or not provided
-            return None
-        raise e
+        return _staff_from_token(header[len("Bearer ") :], db)
+    except HTTPException:
+        return None
+
+
+def require(permission: Permission):
+    """Route dependency: the signed-in person must hold `permission`."""
+
+    def dependency(current_user: models.Staff = Depends(get_current_user)) -> models.Staff:
+        if not has_permission(current_user.role, permission):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your role doesn't allow this action")
+        return current_user
+
+    return dependency
+
+
+# ---- one-time setup links ---------------------------------------------------
+
+
+def hash_setup_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_setup_token() -> tuple[str, str, datetime]:
+    """Returns (token to send to the person, hash to store, expiry)."""
+    token = secrets.token_urlsafe(32)
+    return token, hash_setup_token(token), datetime.now(timezone.utc) + timedelta(hours=settings.SETUP_LINK_TTL_HOURS)
