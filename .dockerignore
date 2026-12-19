@@ -80,3 +80,12 @@ alembic/versions/__pycache__/
 node_modules/
 *.bak
 *.tmp
+
+# Production stack definition ships inside the image (ymr-deploy reads it)
+!ops/compose.prod.yml
+
+# Local-only
+deploy/
+compose.dev.yml
+Dockerfile.dev
+htmlcov/

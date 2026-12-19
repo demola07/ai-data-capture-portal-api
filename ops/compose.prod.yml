@@ -1,0 +1,33 @@
+# Production stack on the EC2 server (written to /opt/ymr by ymr-deploy).
+name: ymr
+
+services:
+  api:
+    image: ${API_IMAGE}
+    env_file: /opt/ymr/app.env
+    environment:
+      ENV_FILE: /dev/null
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1",
+              "--proxy-headers", "--forwarded-allow-ips", "*", "--log-level", "info"]
+    expose: ["8000"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - /opt/ymr/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:

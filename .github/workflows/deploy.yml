@@ -1,0 +1,95 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  ECR_REPOSITORY: ymr-api
+  DEPLOY_ROLE: arn:aws:iam::743893783008:role/ymr-github-deploy
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ymr
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: ymr_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ymr -d ymr_test" --health-interval 3s --health-timeout 3s --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://ymr:ci-only@localhost:5432/ymr_test
+      ENV_FILE: /dev/null
+      secret_key: ci-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: pytest -p no:cacheprovider --no-cov -q -o addopts=""
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm   # the server is arm64 (t4g), so build natively
+    environment: production
+    permissions:
+      id-token: write   # OIDC: short-lived AWS credentials, no stored keys
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy to the server (migrations, restart, health check, rollback on failure)
+        run: |
+          INSTANCE=$(aws ec2 describe-instances --filters Name=tag:Name,Values=ymr-api Name=instance-state-name,Values=running \
+            --query 'Reservations[0].Instances[0].InstanceId' --output text)
+          CMD=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "deploy ${GITHUB_SHA::7}" --parameters "commands=[\"/usr/local/bin/ymr-deploy $IMAGE --migrate\"]" \
+            --timeout-seconds 900 --query Command.CommandId --output text)
+          echo "SSM command $CMD on $INSTANCE"
+          for i in $(seq 1 120); do
+            STATUS=$(aws ssm get-command-invocation --command-id "$CMD" --instance-id "$INSTANCE" --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Success|Failed|Cancelled|TimedOut) break ;; esac
+            sleep 5
+          done
+          aws ssm get-command-invocation --command-id "$CMD" --instance-id "$INSTANCE" --query StandardOutputContent --output text
+          aws ssm get-command-invocation --command-id "$CMD" --instance-id "$INSTANCE" --query StandardErrorContent --output text | tail -40
+          [ "$STATUS" = "Success" ] || { echo "Deploy finished with status $STATUS"; exit 1; }
+
+      - name: Check the public endpoint
+        run: |
+          for i in $(seq 1 20); do
+            curl -fsS https://api.ymrcounselling.com/health/ready && exit 0
+            sleep 6
+          done
+          echo "api.ymrcounselling.com is not answering yet (DNS or certificate may still be settling)"
+          exit 1

@@ -1,0 +1,15 @@
+# HTTPS for the API. Caddy gets and renews the certificate automatically
+# once api.ymrcounselling.com points at this server.
+api.ymrcounselling.com {
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	reverse_proxy api:8000
+}
