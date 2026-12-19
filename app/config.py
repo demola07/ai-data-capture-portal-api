@@ -85,10 +85,10 @@ class Settings(BaseSettings):
             # The legacy settings always pointed at Neon, which requires TLS
             if "neon.tech" in host:
                 url += "?sslmode=require"
-        # SQLAlchemy wants the explicit driver name
-        if url.startswith("postgres://"):
-            url = "postgresql://" + url[len("postgres://") :]
-        return url
+        # Fail without echoing the value: parse errors from the driver print the whole URL, password included
+        from .utils.safe_url import checked_database_url
+
+        return checked_database_url(url)
 
     @property
     def cors_origins(self) -> list[str]:
