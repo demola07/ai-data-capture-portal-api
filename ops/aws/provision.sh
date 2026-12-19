@@ -7,7 +7,8 @@
 # Creates, in us-east-2 (next to the Neon database):
 #   - ECR repository `ymr-api` for the API image (keeps the last 15 images)
 #   - IAM role + instance profile `ymr-api-ec2` for the server
-#   - GitHub OIDC provider + role `ymr-github-deploy` (main branch only)
+#   - GitHub OIDC provider + role `ymr-github-deploy` (the repo's `production`
+#     environment only; the workflow uses it for main-branch deploys)
 #   - security group `ymr-api` (80/443 in, no SSH)
 #   - one t4g.small instance tagged Project=ymr, with an Elastic IP
 set -euo pipefail
@@ -53,7 +54,7 @@ fi
 TRUST=$(cat <<EOF
 {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"$OIDC_ARN"},"Action":"sts:AssumeRoleWithWebIdentity",
  "Condition":{"StringEquals":{"token.actions.githubusercontent.com:aud":"sts.amazonaws.com",
-  "token.actions.githubusercontent.com:sub":"repo:$GH_REPO:ref:refs/heads/main"}}}]}
+  "token.actions.githubusercontent.com:sub":"repo:$GH_REPO:environment:production"}}}]}
 EOF
 )
 if ! aws --profile "$PROFILE" iam get-role --role-name ymr-github-deploy >/dev/null 2>&1; then
