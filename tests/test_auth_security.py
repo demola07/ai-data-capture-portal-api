@@ -173,7 +173,9 @@ def test_approval_emails_the_counsellor(client, make_staff, login, monkeypatch):
     admin, pw = make_staff("super-admin")
     pending, _ = make_staff("user", status="pending")
     client.patch(f"/api/staff/{pending.id}", json={"status": "active"}, headers=login(admin.email, pw))
-    assert sent == [(pending.email, "http://localhost:8080/login")]
+    from app.config import settings
+
+    assert sent == [(pending.email, f"{settings.PUBLIC_SITE_URL.rstrip('/')}/login")]
 
 
 # ---- forgot password -------------------------------------------------------------
