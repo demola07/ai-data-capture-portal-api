@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 from .config import settings
-from .routers import auth, staff, editions, convert, counsellee, upload, capture, stats
+from .routers import auth, staff, editions, records, public, insights, upload, capture, stats
 from .database import engine
 from sqlalchemy import text
 
@@ -38,12 +38,15 @@ api_router = APIRouter(prefix="/api")
 api_router.include_router(auth.router)
 api_router.include_router(staff.router)
 api_router.include_router(editions.router)
-api_router.include_router(convert.router)
-api_router.include_router(counsellee.router)
+api_router.include_router(public.router)
+api_router.include_router(insights.router)
 api_router.include_router(upload.router)
 api_router.include_router(capture.router)
 api_router.include_router(stats.router)
+# Last: records has a catch-all /{kind}/{id}/notes route
+api_router.include_router(records.router)
 # Removed in 3.0: users (open registration), counsellors (public password setup),
+# the old converts/counsellee routers (replaced by records),
 # notifications and templates (any signed-in user could send). Notifications
 # return in a later phase behind the super-admin permission.
 

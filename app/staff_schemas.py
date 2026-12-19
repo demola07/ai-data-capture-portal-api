@@ -55,25 +55,12 @@ def _password_rules(v: str) -> str:
 
 
 class SignupIn(BaseModel):
+    """One form for joining the counselling team: profile, experience and a password."""
+
     name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     phone_number: Optional[str] = Field(default=None, max_length=30)
     password: str
-    gender: Optional[Literal["Male", "Female"]] = None
-    state: Optional[str] = Field(default=None, max_length=60)
-
-    @field_validator("password")
-    @classmethod
-    def _check_password(cls, v: str) -> str:
-        return _password_rules(v)
-
-
-class ApplicationIn(BaseModel):
-    """Public 'join the counselling team' form."""
-
-    name: str = Field(min_length=2, max_length=120)
-    email: EmailStr
-    phone_number: Optional[str] = Field(default=None, max_length=30)
     gender: Optional[Literal["Male", "Female"]] = None
     state: Optional[str] = Field(default=None, max_length=60)
     country: Optional[str] = Field(default="Nigeria", max_length=60)
@@ -82,6 +69,15 @@ class ApplicationIn(BaseModel):
     has_certification: bool = False
     specialties: list[str] = Field(default_factory=list, max_length=12)
     will_attend: bool = True
+
+    @field_validator("password")
+    @classmethod
+    def _check_password(cls, v: str) -> str:
+        return _password_rules(v)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: EmailStr
 
 
 class ChangePasswordIn(BaseModel):

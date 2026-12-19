@@ -104,9 +104,9 @@ def test_deactivated_tokens_stop_working(client, make_staff, login):
     assert client.get("/api/auth/me", headers=old).status_code == 401
 
 
-def test_legacy_record_routes_require_sign_in(client):
-    assert client.get("/api/converts/").status_code == 401
-    assert client.get("/api/counsellee/").status_code == 401
+def test_record_routes_require_sign_in(client):
+    assert client.get("/api/converts").status_code == 401
+    assert client.get("/api/counsellees").status_code == 401
 
 
 # ---- invites and setup links --------------------------------------------------
@@ -146,21 +146,63 @@ def test_change_password_signs_out_other_devices(client, make_staff, login):
 # ---- public forms ------------------------------------------------------------
 
 
-def test_applications_do_not_reveal_existing_emails(client, make_staff, db):
-    existing, _ = make_staff("admin")
-    a = client.post("/api/public/counsellor-applications", json={"name": "Someone", "email": existing.email})
-    b = client.post("/api/public/counsellor-applications", json={"name": "Brand New", "email": "fresh-applicant@ymrtest.org", "specialties": ["Grief"]})
-    assert a.status_code == b.status_code == 202 and a.json() == b.json()
-    applicant = db.query(models.Staff).filter_by(email="fresh-applicant@ymrtest.org").one()
-    assert applicant.status == "pending" and applicant.role.value == "user" and applicant.password is None
-
-
-def test_applicant_can_claim_their_application_with_signup(client):
-    client.post("/api/public/counsellor-applications", json={"name": "Claimer", "email": "claimer@ymrtest.org"})
-    r = client.post("/api/auth/signup", json={"name": "Claimer", "email": "claimer@ymrtest.org", "password": "claim-password"})
-    assert r.status_code == 201 and r.json()["status"] == "pending"
-    again = client.post("/api/auth/signup", json={"name": "Claimer", "email": "claimer@ymrtest.org", "password": "steal-password"})
+def test_signup_stores_the_whole_application(client, db):
+    r = client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Grace Counsellor",
+            "email": "grace@ymrtest.org",
+            "password": "grace-password",
+            "phone_number": "08031234567",
+            "years_of_experience": 4,
+            "has_certification": True,
+            "specialties": ["Grief", "Marriage"],
+            "denomination": "RCCG",
+        },
+    )
+    assert r.status_code == 201, r.text
+    row = db.query(models.Staff).filter_by(email="grace@ymrtest.org").one()
+    assert row.status == "pending" and row.specialties == ["Grief", "Marriage"] and row.years_of_experience == 4
+    again = client.post("/api/auth/signup", json={"name": "Grace", "email": "grace@ymrtest.org", "password": "another-password"})
     assert again.status_code == 409
+
+
+def test_approval_emails_the_counsellor(client, make_staff, login, monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.services.mailer.send_approval", lambda email, name, url: sent.append((email, url)) or True)
+    admin, pw = make_staff("super-admin")
+    pending, _ = make_staff("user", status="pending")
+    client.patch(f"/api/staff/{pending.id}", json={"status": "active"}, headers=login(admin.email, pw))
+    assert sent == [(pending.email, "http://localhost:8080/login")]
+
+
+# ---- forgot password -------------------------------------------------------------
+
+
+def test_forgot_password_answers_the_same_for_unknown_emails(client, make_staff):
+    staff, _ = make_staff("user")
+    known = client.post("/api/auth/forgot-password", json={"email": staff.email})
+    unknown = client.post("/api/auth/forgot-password", json={"email": "nobody-here@ymrtest.org"})
+    assert known.status_code == unknown.status_code == 202 and known.json() == unknown.json()
+
+
+def test_forgot_password_resets_with_the_emailed_link(client, make_staff, monkeypatch):
+    links = []
+    monkeypatch.setattr("app.services.mailer.send_password_reset", lambda email, name, url, hours: links.append(url) or True)
+    staff, _ = make_staff("admin")
+    client.post("/api/auth/forgot-password", json={"email": staff.email.upper()})
+    assert len(links) == 1 and "reset=1" in links[0]
+    token = links[0].split("token=")[1].split("&")[0]
+    assert client.post("/api/auth/setup-password", json={"token": token, "password": "fresh-password-1"}).status_code == 200
+    assert client.post("/api/login", data={"username": staff.email, "password": "fresh-password-1"}).status_code == 200
+
+
+def test_no_reset_link_for_pending_accounts(client, make_staff, monkeypatch):
+    links = []
+    monkeypatch.setattr("app.services.mailer.send_password_reset", lambda *a: links.append(a) or True)
+    staff, _ = make_staff("user", status="pending")
+    client.post("/api/auth/forgot-password", json={"email": staff.email})
+    assert links == []
 
 
 # ---- browser access ------------------------------------------------------------

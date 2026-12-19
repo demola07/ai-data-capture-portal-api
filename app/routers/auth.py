@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from .. import models, oauth2, utils
 from ..config import settings
 from ..database import get_db
-from ..staff_schemas import ChangePasswordIn, LoginResponse, SetupPasswordIn, SignupIn, StaffOut
+from ..services import mailer
+from ..staff_schemas import ChangePasswordIn, ForgotPasswordIn, LoginResponse, SetupPasswordIn, SignupIn, StaffOut
 from ..utils.rate_limit import client_ip, login_limiter, public_form_limiter
 
 router = APIRouter(tags=["Authentication"])
@@ -51,7 +52,10 @@ def me(current_user: models.Staff = Depends(oauth2.get_current_user)):
 
 @router.post("/auth/signup", status_code=status.HTTP_201_CREATED, response_model=StaffOut)
 def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
-    """Request portal access. New accounts are counsellors (`user`) and stay pending until a super admin approves."""
+    """
+    Join the counselling team. The account starts as a pending counsellor (`user`);
+    the person signs in with this password once a super admin approves them.
+    """
     public_form_limiter.check(f"signup:{client_ip(request)}")
     email = body.email.lower()
     staff = db.scalar(select(models.Staff).where(models.Staff.email == email))
@@ -60,20 +64,18 @@ def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
         # Someone who applied through the public "join the team" form can claim their application here
         if staff.status == "pending" and not staff.password:
             staff.password = utils.hash(body.password)
-            staff.name = staff.name or body.name
-            staff.phone_number = staff.phone_number or body.phone_number
+            for key, value in body.model_dump(exclude={"email", "password"}, exclude_unset=True).items():
+                setattr(staff, key, value)
             db.commit()
             db.refresh(staff)
             return StaffOut.of(staff)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
 
     staff = models.Staff(
+        **body.model_dump(exclude={"email", "password", "name"}),
         name=body.name.strip(),
         email=email,
         password=utils.hash(body.password),
-        phone_number=body.phone_number,
-        gender=body.gender,
-        state=body.state,
         role=utils.Role.USER,  # never taken from the request
         status="pending",
     )
@@ -95,9 +97,27 @@ def change_password(body: ChangePasswordIn, current_user: models.Staff = Depends
     return _login_response(current_user)
 
 
+@router.post("/auth/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
+    """
+    Email a one-time reset link to an approved team member. The answer is the
+    same whether or not the email belongs to anyone.
+    """
+    public_form_limiter.check(f"forgot:{client_ip(request)}")
+    staff = db.scalar(select(models.Staff).where(models.Staff.email == body.email.lower()))
+    if staff is not None and staff.status == "active":
+        token, token_hash, expires = oauth2.new_setup_token(hours=settings.RESET_LINK_TTL_HOURS)
+        staff.setup_token_hash = token_hash
+        staff.setup_token_expires_at = expires
+        db.commit()
+        url = f"{settings.PUBLIC_SITE_URL.rstrip('/')}/setup-password?token={token}&reset=1"
+        mailer.send_password_reset(staff.email, staff.name, url, settings.RESET_LINK_TTL_HOURS)
+    return {"status": "If that email belongs to an approved team member, a reset link is on its way."}
+
+
 @router.post("/auth/setup-password", response_model=LoginResponse)
 def setup_password(body: SetupPasswordIn, request: Request, db: Session = Depends(get_db)):
-    """Set a password from a one-time link a super admin created (invites and approvals)."""
+    """Set a password from a one-time link: an invite from a super admin, or a forgot-password email."""
     public_form_limiter.check(f"setup:{client_ip(request)}")
     staff = db.scalar(select(models.Staff).where(models.Staff.setup_token_hash == oauth2.hash_setup_token(body.token)))
     now = datetime.now(timezone.utc)

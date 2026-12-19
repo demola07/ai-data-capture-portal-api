@@ -1,7 +1,7 @@
 """The counselling team: listing, approvals, roles, invites and setup links."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,9 +9,10 @@ from .. import models, oauth2
 from ..config import settings
 from ..database import get_db
 from ..permissions import Permission
-from ..staff_schemas import ApplicationIn, InviteIn, InviteOut, SetupLinkOut, StaffOut, StaffStatus, StaffUpdateIn
+from ..staff_schemas import InviteIn, InviteOut, SetupLinkOut, StaffOut, StaffStatus, StaffUpdateIn
 from ..utils.auth import Role
-from ..utils.rate_limit import client_ip, public_form_limiter
+from ..services import mailer
+from ..services.records import log_activity
 
 router = APIRouter(tags=["Staff"])
 
@@ -75,12 +76,17 @@ def update_staff(
         years = _valid_editions(db, changes.pop("editions") or [])
         staff.editions = [models.StaffEdition(edition=y) for y in years]
     revoke = ("role" in changes and changes["role"] != staff.role) or changes.get("status") == "deactivated"
+    approved = staff.status == "pending" and changes.get("status") == "active"
     for key, value in changes.items():
         setattr(staff, key, value)
     if revoke:
         staff.token_version += 1  # signs them out so the change applies at once
+    what = "approved" if approved else f"changed role to {changes['role'].value} for" if "role" in changes else "updated"
+    log_activity(db, current_user, "access", what, staff.name)
     db.commit()
     db.refresh(staff)
+    if approved and staff.password:
+        mailer.send_approval(staff.email, staff.name, f"{settings.PUBLIC_SITE_URL.rstrip('/')}/login")
     return StaffOut.of(staff)
 
 
@@ -107,16 +113,3 @@ def create_setup_link(staff_id: int, db: Session = Depends(get_db), _: models.St
     link = _setup_link(staff)
     db.commit()
     return link
-
-
-@router.post("/public/counsellor-applications", status_code=status.HTTP_202_ACCEPTED)
-def apply_to_serve(body: ApplicationIn, request: Request, db: Session = Depends(get_db)):
-    """Public 'join the counselling team' form. Always answers the same way, so it can't be used to test which emails exist."""
-    public_form_limiter.check(f"apply:{client_ip(request)}")
-    email = body.email.lower()
-    if not db.scalar(select(models.Staff.id).where(models.Staff.email == email)):
-        staff = models.Staff(**body.model_dump(exclude={"email"}), email=email, role=Role.USER, status="pending")
-        staff.editions = [models.StaffEdition(edition=settings.CURRENT_EDITION)]
-        db.add(staff)
-        db.commit()
-    return {"status": "received"}

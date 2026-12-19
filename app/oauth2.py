@@ -92,7 +92,8 @@ def hash_setup_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def new_setup_token() -> tuple[str, str, datetime]:
+def new_setup_token(hours: int | None = None) -> tuple[str, str, datetime]:
     """Returns (token to send to the person, hash to store, expiry)."""
     token = secrets.token_urlsafe(32)
-    return token, hash_setup_token(token), datetime.now(timezone.utc) + timedelta(hours=settings.SETUP_LINK_TTL_HOURS)
+    ttl = hours if hours is not None else settings.SETUP_LINK_TTL_HOURS
+    return token, hash_setup_token(token), datetime.now(timezone.utc) + timedelta(hours=ttl)

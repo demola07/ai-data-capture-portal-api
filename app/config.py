@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     secret_key: str
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 720
-    SETUP_LINK_TTL_HOURS: int = 72
+    SETUP_LINK_TTL_HOURS: int = 72  # invites
+    RESET_LINK_TTL_HOURS: int = 2  # forgot password
     PUBLIC_SITE_URL: str = "https://www.ymrcounselling.com"
 
     # Comma-separated list of origins allowed to call the API from a browser
@@ -50,6 +51,11 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
     AI_MODEL_PROVIDER: str = "openai"  # gemini, openai, anthropic
+
+    # --- Email (Brevo transactional) -----------------------------------
+    BREVO_API_KEY: str = ""
+    MAIL_FROM_EMAIL: str = "counselling@ymrcounselling.com"
+    MAIL_FROM_NAME: str = "YMR Counselling"
 
     # --- Notifications (rebuilt last; kept so the old code still imports) --
     EMAIL_PROVIDER: str = "termii"

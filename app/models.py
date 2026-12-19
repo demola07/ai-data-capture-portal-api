@@ -90,9 +90,19 @@ class Convert(Base):
     denomination = Column(String, nullable=True)
     availability_for_follow_up = Column(Boolean, server_default='TRUE', nullable=False)
     online=Column(Boolean, server_default='FALSE', nullable=True)
+    # follow-up (2026)
+    follow_up_status = Column(String, nullable=False, server_default="new")  # new | contacted | connected | discipled | unreachable
+    assigned_to = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True, index=True)
+    last_contacted_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    source = Column(String, nullable=False, server_default="import")  # form-upload | web-form | manual | import
+    form_image_url = Column(String, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True),
                         nullable=False, server_default=text('now()'))
-    
+
+    notes = relationship("TimelineEntry", primaryjoin="Convert.id == TimelineEntry.convert_id", order_by="TimelineEntry.created_at",
+                         cascade="all, delete-orphan", lazy="selectin")
+
+
 class Counsellee(Base):
     __tablename__ = "counsellee"
 
@@ -100,7 +110,7 @@ class Counsellee(Base):
     edition = Column(Integer, ForeignKey("editions.year"), nullable=False, index=True, default=lambda: settings.CURRENT_EDITION)
     name = Column(String, nullable=True)
     gender = Column(String, nullable=True)
-    email = Column(String, nullable=True, unique=True)
+    email = Column(String, nullable=True)  # not unique: the same person may come back another year
     phone_number = Column(String, nullable=True)
     date_of_birth = Column(String, nullable=True)
     relationship_status = Column(String, nullable=True)
@@ -116,10 +126,65 @@ class Counsellee(Base):
     counselling_reason= Column(String, nullable=True)
     counsellor_name= Column(String, nullable=True)
     counsellor_comments= Column(String, nullable=True)
-    attended_to= Column(Boolean, server_default='FALSE', nullable=True)
+    attended_to= Column(Boolean, server_default='FALSE', nullable=True)  # legacy; see status
+    # triage and case management (2026)
+    reference = Column(String, nullable=False, unique=True)
+    topics = Column(ARRAY(String), nullable=False, server_default="{}")
+    urgency = Column(String, nullable=False, server_default="low")  # low | medium | high
+    preferred_mode = Column(String, nullable=True)  # In person at YMR | Phone call | WhatsApp
+    status = Column(String, nullable=False, server_default="pending")  # pending | assigned | in-session | follow-up | resolved
+    assigned_to = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True, index=True)
+    session_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    source = Column(String, nullable=False, server_default="import")
     created_at = Column(TIMESTAMP(timezone=True),
                         nullable=False, server_default=text('now()'))
-    
+
+    notes = relationship("TimelineEntry", primaryjoin="Counsellee.id == TimelineEntry.counsellee_id", order_by="TimelineEntry.created_at",
+                         cascade="all, delete-orphan", lazy="selectin")
+
+
+class TimelineEntry(Base):
+    """Contact history for one convert or counsellee: calls, notes, status changes."""
+    __tablename__ = "timeline_entries"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    convert_id = Column(Integer, ForeignKey("converts.id", ondelete="CASCADE"), nullable=True, index=True)
+    counsellee_id = Column(Integer, ForeignKey("counsellee.id", ondelete="CASCADE"), nullable=True, index=True)
+    staff_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    author = Column(String, nullable=False)  # kept even if the staff member is removed
+    type = Column(String, nullable=False)  # note | call | sms | email | whatsapp | status | assignment | created
+    # created_at must come before `text`: the column name shadows sqlalchemy.text in the class body
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+    text = Column(Text, nullable=False)
+
+
+class ActivityLog(Base):
+    """Audit trail shown on the portal's activity page."""
+    __tablename__ = "activity_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    edition = Column(Integer, ForeignKey("editions.year"), nullable=True)
+    staff_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    actor = Column(String, nullable=False)
+    kind = Column(String, nullable=False)  # capture | edit | notify | export | access | create | delete
+    action = Column(String, nullable=False)
+    target = Column(String, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"), index=True)
+
+
+class ExportLog(Base):
+    __tablename__ = "export_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    staff_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    actor = Column(String, nullable=False)
+    dataset = Column(String, nullable=False)
+    editions = Column(ARRAY(Integer), nullable=False, server_default="{}")
+    format = Column(String, nullable=False)
+    row_count = Column(Integer, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+
+
 class Counsellor(Base):
     """Legacy (2024-2025). Kept read-only until staff is verified in production; see Staff."""
     __tablename__ = "counsellors"
