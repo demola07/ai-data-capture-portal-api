@@ -7,10 +7,14 @@ fills in the variables. These files are the source for those templates.
 |---|---|---|---|
 | `password-reset.html` | Forgot-password link (expires) | `{{first_name}}`, `{{link}}`, `{{hours}}` | `/ymr/prod/config/TERMII_TEMPLATE_PASSWORD_RESET` |
 | `approval.html` | A super admin approved a counsellor | `{{first_name}}`, `{{link}}` | `/ymr/prod/config/TERMII_TEMPLATE_APPROVAL` |
+| `application-received.html` | Someone applied to join the team (awaiting approval) | `{{first_name}}` | `/ymr/prod/config/TERMII_TEMPLATE_APPLICATION_RECEIVED` |
+| `welcome-back.html` | Someone already on the team signed up again: details updated, added to this year's team | `{{first_name}}`, `{{link}}` | `/ymr/prod/config/TERMII_TEMPLATE_WELCOME_BACK` |
 
 The API sends the subject line itself ("Reset your YMR Counselling password",
-"You're approved — welcome to the YMR counselling team"), so a subject set in
-the dashboard is overridden.
+"You're approved — welcome to the YMR counselling team", "We've received your
+application to serve at YMR", "Welcome back to the YMR counselling team"), so a
+subject set in the dashboard is overridden. Until a template's id is stored,
+that email is simply skipped (a warning is logged); nothing else breaks.
 
 ## Set-up
 

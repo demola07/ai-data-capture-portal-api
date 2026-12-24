@@ -1,5 +1,5 @@
 """
-Transactional email (password resets, approvals), sent with Termii templates.
+Transactional email (sign-ups, approvals, password resets), sent with Termii templates.
 
 The templates live in the Termii dashboard (copies in ops/email-templates/);
 the API fills in their variables. Until Termii is configured nothing is sent:
@@ -45,4 +45,24 @@ def send_approval(to_email: str, name: str, login_url: str) -> bool:
         settings.TERMII_TEMPLATE_APPROVAL,
         {"first_name": _first_name(name), "link": login_url},
         "approval email",
+    )
+
+
+def send_application_received(to_email: str, name: str) -> bool:
+    return _send(
+        to_email,
+        "We've received your application to serve at YMR",
+        settings.TERMII_TEMPLATE_APPLICATION_RECEIVED,
+        {"first_name": _first_name(name)},
+        "application received email",
+    )
+
+
+def send_welcome_back(to_email: str, name: str, login_url: str) -> bool:
+    return _send(
+        to_email,
+        "Welcome back to the YMR counselling team",
+        settings.TERMII_TEMPLATE_WELCOME_BACK,
+        {"first_name": _first_name(name), "link": login_url},
+        "welcome back email",
     )

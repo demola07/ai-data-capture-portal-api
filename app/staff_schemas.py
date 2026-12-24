@@ -90,6 +90,17 @@ class ChangePasswordIn(BaseModel):
         return _password_rules(v)
 
 
+class SignupOut(BaseModel):
+    """
+    What the public join form gets back. Deliberately small: nothing stored on an
+    existing account is echoed to whoever typed its email.
+    returning: the email already had an approved account; details were updated
+    and the person is on this edition's team (sign in with the existing password).
+    """
+    status: Literal["pending", "returning"]
+    first_name: str
+
+
 class SetupPasswordOut(BaseModel):
     """Password saved. No session: the person signs in with the new password next."""
     status: str

@@ -10,7 +10,8 @@ from .. import models, oauth2, utils
 from ..config import settings
 from ..database import get_db
 from ..services import mailer
-from ..staff_schemas import ChangePasswordIn, ForgotPasswordIn, LoginResponse, SetupPasswordIn, SetupPasswordOut, SignupIn, StaffOut
+from ..services.records import log_activity
+from ..staff_schemas import ChangePasswordIn, ForgotPasswordIn, LoginResponse, SetupPasswordIn, SetupPasswordOut, SignupIn, SignupOut, StaffOut
 from ..utils.rate_limit import client_ip, login_limiter, public_form_limiter
 
 router = APIRouter(tags=["Authentication"])
@@ -50,40 +51,74 @@ def me(current_user: models.Staff = Depends(oauth2.get_current_user)):
     return StaffOut.of(current_user)
 
 
-@router.post("/auth/signup", status_code=status.HTTP_201_CREATED, response_model=StaffOut)
-def signup(body: SignupIn, request: Request, db: Session = Depends(get_db)):
+# Profile fields the public join form may update on an existing account. Never
+# the email, password, role or approval status.
+_SIGNUP_PROFILE_FIELDS = ("name", "phone_number", "gender", "state", "country", "denomination", "years_of_experience", "has_certification", "specialties", "will_attend")
+
+
+def _apply_profile(staff: models.Staff, body: SignupIn) -> None:
+    for key, value in body.model_dump(include=set(_SIGNUP_PROFILE_FIELDS)).items():
+        if key == "name":
+            value = value.strip()
+        setattr(staff, key, value)
+
+
+def _join_current_edition(staff: models.Staff) -> None:
+    if settings.CURRENT_EDITION not in staff.edition_years:
+        staff.editions.append(models.StaffEdition(edition=settings.CURRENT_EDITION))
+
+
+@router.post("/auth/signup", status_code=status.HTTP_201_CREATED, response_model=SignupOut)
+def signup(body: SignupIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
     """
-    Join the counselling team. The account starts as a pending counsellor (`user`);
-    the person signs in with this password once a super admin approves them.
+    Join the counselling team. One account per email, never a duplicate:
+
+    - new email: a pending counsellor (`user`) who signs in with this password
+      once a super admin approves them
+    - an application still waiting for approval: its details are updated (the
+      password too only if none was set yet); it stays pending
+    - an approved account (e.g. someone who served last year): its details are
+      updated and it joins this edition's team. The password, role and approval
+      are untouched, so knowing someone's email can't take over their account;
+      the email on file is told, so the owner hears about any change.
     """
     public_form_limiter.check(f"signup:{client_ip(request)}")
     email = body.email.lower()
     staff = db.scalar(select(models.Staff).where(models.Staff.email == email))
+    first = body.name.strip().split()[0]
 
-    if staff is not None:
-        # Someone who applied through the public "join the team" form can claim their application here
-        if staff.status == "pending" and not staff.password:
+    if staff is None:
+        staff = models.Staff(email=email, password=utils.hash(body.password), role=utils.Role.USER, status="pending")  # role never taken from the request
+        _apply_profile(staff, body)
+        staff.editions = [models.StaffEdition(edition=settings.CURRENT_EDITION)]
+        db.add(staff)
+        outcome = "pending"
+    elif staff.status == "pending":
+        _apply_profile(staff, body)
+        if not staff.password:
             staff.password = utils.hash(body.password)
-            for key, value in body.model_dump(exclude={"email", "password"}, exclude_unset=True).items():
-                setattr(staff, key, value)
-            db.commit()
-            db.refresh(staff)
-            return StaffOut.of(staff)
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
-
-    staff = models.Staff(
-        **body.model_dump(exclude={"email", "password", "name"}),
-        name=body.name.strip(),
-        email=email,
-        password=utils.hash(body.password),
-        role=utils.Role.USER,  # never taken from the request
-        status="pending",
-    )
-    staff.editions = [models.StaffEdition(edition=settings.CURRENT_EDITION)]
-    db.add(staff)
+        _join_current_edition(staff)
+        outcome = "pending"
+    elif staff.status == "active":
+        _apply_profile(staff, body)
+        _join_current_edition(staff)
+        outcome = "returning"
+    else:
+        # Deactivated by an admin: keep the record, record the new details, don't reactivate
+        _apply_profile(staff, body)
+        outcome = "pending"
+    if outcome == "returning":
+        log_activity(db, None, "update", "rejoined the counselling team:", staff.name, settings.CURRENT_EDITION)
+    else:
+        log_activity(db, None, "create", "applied to the counselling team:", staff.name, settings.CURRENT_EDITION)
     db.commit()
-    db.refresh(staff)
-    return StaffOut.of(staff)
+
+    if outcome == "returning":
+        site = settings.PUBLIC_SITE_URL.rstrip("/")
+        background.add_task(mailer.send_welcome_back, staff.email, staff.name, f"{site}/login")
+    elif staff.status == "pending":
+        background.add_task(mailer.send_application_received, staff.email, staff.name)
+    return SignupOut(status=outcome, first_name=first)
 
 
 @router.post("/auth/change-password", response_model=LoginResponse)

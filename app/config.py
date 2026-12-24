@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     TERMII_EMAIL_CONFIG_ID: str = ""  # Termii dashboard: email configuration (sender)
     TERMII_TEMPLATE_PASSWORD_RESET: str = ""  # template ids from the Termii dashboard
     TERMII_TEMPLATE_APPROVAL: str = ""
+    TERMII_TEMPLATE_APPLICATION_RECEIVED: str = ""
+    TERMII_TEMPLATE_WELCOME_BACK: str = ""
 
     # --- Older notification code (not mounted; kept so it still imports) --
     EMAIL_PROVIDER: str = "termii"

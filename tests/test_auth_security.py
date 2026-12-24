@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app import models, oauth2
+from app import models, oauth2, utils
 
 
 # ---- the old holes are gone ------------------------------------------------
@@ -30,8 +30,9 @@ def test_signup_cannot_choose_a_role_and_starts_pending(client, db):
         json={"name": "Eager Person", "email": "Eager@Example.com", "password": "longenough1", "role": "super-admin"},
     )
     assert r.status_code == 201, r.text
-    body = r.json()
-    assert body["role"] == "user" and body["status"] == "pending" and body["email"] == "eager@example.com"
+    assert r.json() == {"status": "pending", "first_name": "Eager"}
+    row = db.query(models.Staff).filter_by(email="eager@example.com").one()
+    assert row.role.value == "user" and row.status == "pending"
 
     r = client.post("/api/login", data={"username": "eager@example.com", "password": "longenough1"})
     assert r.status_code == 403 and "awaiting approval" in r.json()["detail"]
@@ -164,8 +165,69 @@ def test_signup_stores_the_whole_application(client, db):
     assert r.status_code == 201, r.text
     row = db.query(models.Staff).filter_by(email="grace@ymrtest.org").one()
     assert row.status == "pending" and row.specialties == ["Grief", "Marriage"] and row.years_of_experience == 4
-    again = client.post("/api/auth/signup", json={"name": "Grace", "email": "grace@ymrtest.org", "password": "another-password"})
-    assert again.status_code == 409
+    # Applying again while waiting updates the same application, never a second account
+    again = client.post("/api/auth/signup", json={"name": "Grace Updated", "email": "Grace@ymrtest.org", "password": "another-password", "phone_number": "08039999999"})
+    assert again.status_code == 201 and again.json()["status"] == "pending"
+    db.expire_all()
+    rows = db.query(models.Staff).filter_by(email="grace@ymrtest.org").all()
+    assert len(rows) == 1 and rows[0].name == "Grace Updated" and rows[0].phone_number == "08039999999" and rows[0].status == "pending"
+    assert utils.verify("grace-password", rows[0].password)  # the password set first is kept
+
+
+def _sent(monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.services.mailer.send_application_received", lambda email, name: sent.append(("received", email)) or True)
+    monkeypatch.setattr("app.services.mailer.send_welcome_back", lambda email, name, url: sent.append(("welcome-back", email)) or True)
+    return sent
+
+
+def test_new_signups_get_an_application_received_email(client, monkeypatch):
+    sent = _sent(monkeypatch)
+    r = client.post("/api/auth/signup", json={"name": "New Person", "email": "new.person@ymrtest.org", "password": "longenough1"})
+    assert r.status_code == 201
+    assert sent == [("received", "new.person@ymrtest.org")]
+
+
+def test_returning_counsellor_is_updated_and_joins_this_edition_without_changing_access(client, db, make_staff, login, monkeypatch):
+    sent = _sent(monkeypatch)
+    old, pw = make_staff("admin")
+    row = db.get(models.Staff, old.id)
+    row.editions = [models.StaffEdition(edition=2025)]  # served last year only
+    db.commit()
+
+    r = client.post(
+        "/api/auth/signup",
+        json={"name": "Returning Admin", "email": old.email.upper(), "password": "attacker-password", "phone_number": "08030000001", "specialties": ["Youth"]},
+    )
+    assert r.status_code == 201 and r.json() == {"status": "returning", "first_name": "Returning"}
+    db.expire_all()
+    rows = db.query(models.Staff).filter_by(email=old.email).all()
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.name == "Returning Admin" and row.phone_number == "08030000001" and row.specialties == ["Youth"]
+    assert row.edition_years == [2025, 2026]
+    assert row.role.value == "admin" and row.status == "active"  # access unchanged
+    login(old.email, pw)  # old password still works ...
+    assert client.post("/api/login", data={"username": old.email, "password": "attacker-password"}).status_code == 401  # ... the typed one doesn't
+    assert sent == [("welcome-back", old.email)]  # the owner hears about it
+
+
+def test_returning_counsellor_without_a_password_does_not_get_one_from_the_form(client, db, make_staff, monkeypatch):
+    _sent(monkeypatch)
+    old, _ = make_staff("user", password=None)
+    r = client.post("/api/auth/signup", json={"name": "No Password", "email": old.email, "password": "longenough1"})
+    assert r.status_code == 201 and r.json()["status"] == "returning"
+    db.expire_all()
+    assert db.get(models.Staff, old.id).password is None  # they use "Forgot password", which goes to their inbox
+
+
+def test_deactivated_accounts_stay_deactivated(client, db, make_staff, monkeypatch):
+    sent = _sent(monkeypatch)
+    old, _ = make_staff("user", status="deactivated")
+    r = client.post("/api/auth/signup", json={"name": "Gone Person", "email": old.email, "password": "longenough1"})
+    assert r.status_code == 201 and r.json()["status"] == "pending"
+    db.expire_all()
+    assert db.get(models.Staff, old.id).status == "deactivated" and sent == []
 
 
 def test_approval_emails_the_counsellor(client, make_staff, login, monkeypatch):
