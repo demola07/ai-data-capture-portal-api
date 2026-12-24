@@ -29,6 +29,7 @@ class Permission(str, Enum):
     ACCESS_MANAGE = "access:manage"
     EDITIONS_MANAGE = "editions:manage"
     RECORDS_DELETE = "records:delete"
+    ASSISTANT_USE = "assistant:use"  # Ask the data
 
 
 _USER = {Permission.CONVERTS_READ, Permission.CAPTURE_USE, Permission.COUNSELLEES_OWN}
@@ -48,6 +49,7 @@ _SUPER = _ADMIN | {
     Permission.TEMPLATES_WRITE,
     Permission.ACCESS_MANAGE,
     Permission.EDITIONS_MANAGE,
+    Permission.ASSISTANT_USE,
 }
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {

@@ -1,5 +1,8 @@
 """Ask the data: the read-only tools and the question loop (Claude is faked)."""
+import json
 from types import SimpleNamespace
+
+from anthropic.types import TextBlock, ToolUseBlock
 
 import pytest
 
@@ -59,11 +62,13 @@ class _FakeClient:
 
     def _create(self, **kw):
         self.calls.append(kw)
+        json.dumps(kw["messages"])  # what goes back to Claude must be plain JSON, not SDK objects
         if len(self.calls) == 1:
-            return SimpleNamespace(stop_reason="tool_use", content=[SimpleNamespace(type="tool_use", id="t1", name="edition_overview", input={})])
+            return SimpleNamespace(stop_reason="tool_use", content=[TextBlock(type="text", text="Let me check."), ToolUseBlock(type="tool_use", id="t1", name="edition_overview", input={})])
+        assert kw["messages"][-2]["content"][1] == {"type": "tool_use", "id": "t1", "name": "edition_overview", "input": {}}
         result = kw["messages"][-1]["content"][0]
         assert result["type"] == "tool_result" and '"edition": 2026' in result["content"]
-        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text="YMR 2026 has plenty of converts.")])
+        return SimpleNamespace(stop_reason="end_turn", content=[TextBlock(type="text", text="YMR 2026 has plenty of converts.")])
 
 
 def test_ask_runs_tools_and_answers(client, as_role, monkeypatch):
@@ -71,12 +76,13 @@ def test_ask_runs_tools_and_answers(client, as_role, monkeypatch):
 
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setattr(assistant.anthropic, "Anthropic", _FakeClient)
-    _, h = as_role("admin")
+    _, h = as_role("super-admin")
     r = client.post("/api/assistant/ask", json={"messages": [{"role": "user", "content": "How many converts so far?"}]}, headers=h)
     assert r.status_code == 200, r.text
     assert r.json() == {"reply": "YMR 2026 has plenty of converts.", "tools": ["edition_overview"]}
 
 
-def test_ask_is_for_admins(client, as_role):
-    _, h = as_role("user")
-    assert client.post("/api/assistant/ask", json={"messages": [{"role": "user", "content": "hi"}]}, headers=h).status_code == 403
+def test_ask_is_for_super_admins_only(client, as_role):
+    for role in ("user", "admin"):
+        _, h = as_role(role)
+        assert client.post("/api/assistant/ask", json={"messages": [{"role": "user", "content": "hi"}]}, headers=h).status_code == 403

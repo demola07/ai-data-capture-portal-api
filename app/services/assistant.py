@@ -378,6 +378,13 @@ How to answer:
 - Be warm and to the point; these are ministry volunteers, not analysts."""
 
 
+def _plain(block: Any) -> dict:
+    """A response content block as the plain dict the API accepts back, unchanged."""
+    if isinstance(block, dict):
+        return block
+    return block.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
 def ask(db: Session, history: list[dict], model: str | None = None) -> dict:
     """Answer the latest question in `history` (plain user/assistant text turns)."""
     if not settings.ANTHROPIC_API_KEY:
@@ -410,8 +417,10 @@ def ask(db: Session, history: list[dict], model: str | None = None) -> dict:
                 text += "\n\n(That answer was cut short. Ask a narrower question for the rest.)"
             return {"reply": text or "I couldn't find an answer to that.", "tools": used}
 
-        # Run every tool Claude asked for, then hand the results back
-        messages.append({"role": "assistant", "content": msg.content})
+        # Run every tool Claude asked for, then hand the results back. Send its
+        # turn back as plain dicts: this SDK version can't re-serialize its own
+        # response objects (pydantic by_alias=None error).
+        messages.append({"role": "assistant", "content": [_plain(b) for b in msg.content]})
         results = []
         for block in msg.content:
             if block.type != "tool_use":
