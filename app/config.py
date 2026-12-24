@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL: str = "claude-opus-5-6"
     # Claude model for the portal's data assistant (Ask the data)
     ASSISTANT_MODEL: str = "claude-opus-5-6"
+    # Card reads in flight at once, per API worker process (across everyone's uploads)
+    CAPTURE_CONCURRENCY: int = 24
 
     # --- Termii: transactional email + SMS --------------------------------
     # Base URL: each Termii account has its own, shown on the dashboard.

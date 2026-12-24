@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
@@ -73,15 +74,21 @@ async def extract_data(
         if file.content_type not in VALID_TYPES:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid file type: {file.filename}. Only JPEG, PNG, WEBP and PDF are accepted.")
 
-    year = _edition(db, edition)
-    model = app_settings.capture_model(db)
+    # Database work runs off the event loop, and the connection goes back to the pool while
+    # Claude reads the cards (which takes seconds), so a rush of uploads can't starve the pool.
+    def prepare() -> tuple:
+        year, model = _edition(db, edition), app_settings.capture_model(db)
+        db.close()
+        return year, model
+
+    year, model = await run_in_threadpool(prepare)
     try:
         results = await ai_extraction.process_batch(files, model)
     except HTTPException:
-        record_upload(db, actor, year, batch, len(files), len(files), model)
+        await run_in_threadpool(record_upload, db, actor, year, batch, len(files), len(files), model)
         raise
     read = [r for r in results if "error" not in r]
-    record_upload(db, actor, year, batch, len(files), len(files) - len(read), model)
+    await run_in_threadpool(record_upload, db, actor, year, batch, len(files), len(files) - len(read), model)
     if not read:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=results[0]["error"] if results else "Couldn't read the card.")
     return read

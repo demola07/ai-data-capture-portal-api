@@ -2,6 +2,7 @@ import os
 import json
 import typing
 import abc
+import asyncio
 from fastapi import HTTPException, status
 from google import genai
 from google.genai import types
@@ -160,7 +161,7 @@ class ClaudeProvider(AIProvider):
         if not settings.ANTHROPIC_API_KEY:
             raise HTTPException(status_code=503, detail="The card reader isn't set up yet: the server has no Claude API key.")
         self.model = model
-        self.client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+        self.client = _claude_client()
 
     async def extract_data(self, image_bytes: bytes, mime_type: str) -> dict:
         import base64
@@ -204,6 +205,27 @@ def _clean_card(raw: dict) -> dict:
     return out
 
 
+_client: typing.Optional[anthropic.AsyncAnthropic] = None
+_slots: typing.Optional[asyncio.Semaphore] = None
+
+
+def _claude_client() -> anthropic.AsyncAnthropic:
+    """One client per worker process, so its connections to Claude are reused across requests.
+    Busy moments (429/529) are retried with backoff before a card counts as failed."""
+    global _client
+    if _client is None:
+        _client = anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY, max_retries=4, timeout=120)
+    return _client
+
+
+def _capture_slots() -> asyncio.Semaphore:
+    """Caps card reads in flight in this process, so a rush of uploads queues instead of tripping Claude's rate limits."""
+    global _slots
+    if _slots is None:
+        _slots = asyncio.Semaphore(max(1, settings.CAPTURE_CONCURRENCY))
+    return _slots
+
+
 # Factory
 def get_ai_provider(model: typing.Optional[str] = None) -> AIProvider:
     provider = settings.AI_MODEL_PROVIDER.lower()
@@ -219,29 +241,32 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024  # Claude's per-image limit; the portal shrink
 
 # Public API
 async def process_batch(files: list, model: typing.Optional[str] = None) -> typing.List[dict]:
-    """Read each uploaded card. A card that fails gives {"error", "file"} instead of fields."""
+    """Read the uploaded cards, several at once, in their original order.
+    A card that fails gives {"error", "file"} instead of fields."""
     provider = get_ai_provider(model)
-    results = []
-    for file in files:
-        try:
-            content = await file.read()
-            mime_type = file.content_type or "image/jpeg"
-            if mime_type != "application/pdf" and len(content) > MAX_IMAGE_BYTES:
-                raise HTTPException(status_code=413, detail="This photo is over 5 MB. Take it again at a lower resolution.")
+    return list(await asyncio.gather(*(_read_one(provider, f) for f in files)))
+
+
+async def _read_one(provider: AIProvider, file) -> dict:
+    try:
+        content = await file.read()
+        mime_type = file.content_type or "image/jpeg"
+        if mime_type != "application/pdf" and len(content) > MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="This photo is over 5 MB. Take it again at a lower resolution.")
+        async with _capture_slots():
             data = await provider.extract_data(content, mime_type)
-            data.setdefault("is_student", False)
-            data.setdefault("availability_for_follow_up", True)
-            data.setdefault("online", False)
-            for key in ("is_student", "online"):
-                if data.get(key) is None:
-                    data[key] = False
-            if data.get("availability_for_follow_up") is None:
-                data["availability_for_follow_up"] = True
-            results.append(data)
-        except HTTPException as e:
-            print(f"Error processing {file.filename}: {e.detail}")
-            results.append({"error": e.detail, "file": file.filename})
-        except Exception as e:  # noqa: BLE001 — one bad card mustn't sink the batch
-            print(f"Error processing {file.filename}: {e}")
-            results.append({"error": "Couldn't read this card.", "file": file.filename})
-    return results
+        data.setdefault("is_student", False)
+        data.setdefault("availability_for_follow_up", True)
+        data.setdefault("online", False)
+        for key in ("is_student", "online"):
+            if data.get(key) is None:
+                data[key] = False
+        if data.get("availability_for_follow_up") is None:
+            data["availability_for_follow_up"] = True
+        return data
+    except HTTPException as e:
+        print(f"Error processing {file.filename}: {e.detail}")
+        return {"error": e.detail, "file": file.filename}
+    except Exception as e:  # noqa: BLE001 — one bad card mustn't sink the batch
+        print(f"Error processing {file.filename}: {e}")
+        return {"error": "Couldn't read this card.", "file": file.filename}

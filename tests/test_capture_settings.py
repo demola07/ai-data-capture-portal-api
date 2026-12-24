@@ -48,6 +48,7 @@ def fake_claude(monkeypatch):
             self.messages = Messages()
 
     monkeypatch.setattr("app.services.ai_extraction.anthropic.AsyncAnthropic", FakeClient)
+    monkeypatch.setattr("app.services.ai_extraction._client", None)  # the shared client is built on first use
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setattr(settings, "AI_MODEL_PROVIDER", "anthropic")
     return SimpleNamespace(calls=calls, reply=reply)

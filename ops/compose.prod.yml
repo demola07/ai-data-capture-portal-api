@@ -7,8 +7,9 @@ services:
     env_file: /opt/ymr/app.env
     environment:
       ENV_FILE: /dev/null
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1",
-              "--proxy-headers", "--forwarded-allow-ips", "*", "--log-level", "info"]
+    # Two worker processes per CPU (WEB_CONCURRENCY in app.env overrides it), so the API uses the
+    # whole server: 4 on today's 2-CPU sizes, and it follows the server up or down when resized.
+    command: ["sh", "-c", 'exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers "$${WEB_CONCURRENCY:-$$(( $$(nproc) * 2 ))}" --proxy-headers --forwarded-allow-ips "*" --log-level info']
     expose: ["8000"]
     restart: unless-stopped
     logging:

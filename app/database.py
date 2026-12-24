@@ -5,7 +5,8 @@ from .config import settings
 
 engine = create_engine(
     settings.database_url,
-    pool_size=5,
+    # Per worker process. The server's DATABASE_URL goes through Neon's connection pooler.
+    pool_size=10,
     max_overflow=10,
     pool_timeout=30,
     pool_recycle=300,  # Neon closes idle connections; recycle before it does
