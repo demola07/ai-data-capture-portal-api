@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 from .config import settings
-from .routers import auth, staff, editions, records, public, insights, upload, capture, stats, notify
+from .routers import app_settings, auth, staff, editions, records, public, insights, upload, capture, stats, notify
 from .database import engine
 from sqlalchemy import text
 
@@ -42,6 +42,7 @@ api_router.include_router(public.router)
 api_router.include_router(insights.router)
 api_router.include_router(upload.router)
 api_router.include_router(capture.router)
+api_router.include_router(app_settings.router)
 api_router.include_router(stats.router)
 api_router.include_router(notify.router)
 # Last: records has a catch-all /{kind}/{id}/notes route

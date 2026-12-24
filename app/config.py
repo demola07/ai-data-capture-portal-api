@@ -50,7 +50,9 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
     GOOGLE_API_KEY: str = ""
-    AI_MODEL_PROVIDER: str = "openai"  # gemini, openai, anthropic
+    AI_MODEL_PROVIDER: str = "anthropic"  # anthropic (Claude); openai and gemini are kept as fallbacks
+    # Claude model for the card reader until a super admin picks one in Settings
+    ANTHROPIC_MODEL: str = "claude-opus-5-6"
 
     # --- Termii: transactional email + SMS --------------------------------
     # Base URL: each Termii account has its own, shown on the dashboard.

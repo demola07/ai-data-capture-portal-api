@@ -1,4 +1,5 @@
 from sqlalchemy import ARRAY, Column, Date, Integer, String, Boolean, ForeignKey, TIMESTAMP, text, Text, Enum as SQLAlchemyEnum
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from .database import Base
 from . import utils
@@ -288,3 +289,13 @@ class NotificationTemplate(Base):
     created_by = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     
     creator = relationship("User")
+
+
+class AppSetting(Base):
+    """Portal-wide switches a super admin controls (e.g. AI data capture on/off, which Claude model reads cards)."""
+    __tablename__ = "app_settings"
+
+    key = Column(String, primary_key=True)
+    value = Column(JSONB, nullable=False)
+    updated_by = Column(String, nullable=True)
+    updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"), onupdate=text("now()"))

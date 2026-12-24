@@ -29,6 +29,7 @@ from ..records_schemas import (
 )
 from ..services.records import log_activity, new_reference, note
 from ..services.triage import triage
+from .app_settings import capture_must_be_on  # these two routes are the capture page's save
 
 router = APIRouter(tags=["Records"])
 
@@ -113,7 +114,7 @@ def _new_convert(db: Session, body: ConvertIn, actor: models.Staff) -> models.Co
     return row
 
 
-@router.post("/converts", status_code=status.HTTP_201_CREATED, response_model=ConvertOut)
+@router.post("/converts", status_code=status.HTTP_201_CREATED, response_model=ConvertOut, dependencies=[Depends(capture_must_be_on)])
 def create_convert(body: ConvertIn, db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.require(Permission.CAPTURE_USE))):
     row = _new_convert(db, body, actor)
     log_activity(db, actor, "create", "added convert", row.name or "unnamed", row.edition)
@@ -122,7 +123,7 @@ def create_convert(body: ConvertIn, db: Session = Depends(get_db), actor: models
     return row
 
 
-@router.post("/converts/batch", status_code=status.HTTP_201_CREATED, response_model=list[ConvertOut])
+@router.post("/converts/batch", status_code=status.HTTP_201_CREATED, response_model=list[ConvertOut], dependencies=[Depends(capture_must_be_on)])
 def create_converts(body: list[ConvertIn], db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.require(Permission.CAPTURE_USE))):
     """Save a batch of reviewed forms from AI capture in one go."""
     if not 1 <= len(body) <= 200:

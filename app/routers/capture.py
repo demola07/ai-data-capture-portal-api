@@ -1,62 +1,44 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException, status, Depends
-from typing import List
-from ..services import ai_extraction
-from .. import schemas, oauth2
+"""AI card reader: staff upload photos of paper response cards and Claude reads them."""
+from typing import Dict, List
 
-router = APIRouter(
-    prefix="/capture",
-    tags=['Capture']
-)
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
 
-@router.post("/extract", response_model=List[schemas.ConvertBase])
+from .. import models, oauth2, schemas
+from ..database import get_db
+from ..permissions import Permission
+from ..services import ai_extraction, app_settings
+from .app_settings import capture_must_be_on
+
+router = APIRouter(prefix="/capture", tags=["Capture"])
+
+VALID_TYPES = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+
+
+class CapturedCard(schemas.ConvertBase):
+    confidence: Dict[str, float] = {}
+
+
+@router.post("/extract", response_model=List[CapturedCard], dependencies=[Depends(capture_must_be_on)])
 async def extract_data(
     files: List[UploadFile] = File(...),
-    current_user: schemas.UserCreate = Depends(oauth2.get_current_user)
+    db: Session = Depends(get_db),
+    _: models.Staff = Depends(oauth2.require(Permission.CAPTURE_USE)),
 ):
+    """Read uploaded card photos (JPEG, PNG, WEBP or PDF) with the Claude model chosen in Settings.
+
+    Cards that can't be read are left out; if none can be read, the first card's error is returned.
     """
-    Extracts data from uploaded form images (JPEG, PNG, PDF) using the configured AI model.
-    Returns a list of extracted data objects matching the Convert schema.
-    """
-    # Authorization check (optional: restrict to admin/counsellor?)
-    # For now, any authenticated user can extract.
-    
     if not files:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No files uploaded"
-        )
-
-    # Validate file types
-    valid_types = ["image/jpeg", "image/png", "image/webp", "application/pdf"]
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No files uploaded")
+    if len(files) > 40:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Send at most 40 cards at a time")
     for file in files:
-        if file.content_type not in valid_types:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid file type: {file.filename}. Only JPEG, PNG, WEBP, and PDF are allowed."
-            )
+        if file.content_type not in VALID_TYPES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid file type: {file.filename}. Only JPEG, PNG, WEBP and PDF are accepted.")
 
-    try:
-        # Process files in batch
-        results = await ai_extraction.process_batch(files)
-        
-        # Check for errors in results
-        cleaned_results = []
-        for res in results:
-            if "error" in res:
-                # Log error or handle partial failure
-                # For now, we include it or skip? 
-                # The schema expects ConvertBase, so we can't return the error dict directly if strict.
-                # Let's return what we can, or raise if critical.
-                # Ideally, we should return a wrapper with status for each file.
-                # But to match the plan, we return List[ConvertBase].
-                # If extraction failed, we might skip it or return empty defaults.
-                continue 
-            cleaned_results.append(res)
-            
-        return cleaned_results
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Extraction failed: {str(e)}"
-        )
+    results = await ai_extraction.process_batch(files, app_settings.capture_model(db))
+    read = [r for r in results if "error" not in r]
+    if not read:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=results[0]["error"] if results else "Couldn't read the card.")
+    return read
