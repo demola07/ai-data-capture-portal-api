@@ -63,11 +63,6 @@ def _apply_profile(staff: models.Staff, body: SignupIn) -> None:
         setattr(staff, key, value)
 
 
-def _join_current_edition(staff: models.Staff) -> None:
-    if settings.CURRENT_EDITION not in staff.edition_years:
-        staff.editions.append(models.StaffEdition(edition=settings.CURRENT_EDITION))
-
-
 @router.post("/auth/signup", status_code=status.HTTP_201_CREATED, response_model=SignupOut)
 def signup(body: SignupIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
     """
@@ -97,11 +92,11 @@ def signup(body: SignupIn, request: Request, background: BackgroundTasks, db: Se
         _apply_profile(staff, body)
         if not staff.password:
             staff.password = utils.hash(body.password)
-        _join_current_edition(staff)
+        staff.join_edition(settings.CURRENT_EDITION)
         outcome = "pending"
     elif staff.status == "active":
         _apply_profile(staff, body)
-        _join_current_edition(staff)
+        staff.join_edition(settings.CURRENT_EDITION)
         outcome = "returning"
     else:
         # Deactivated by an admin: keep the record, record the new details, don't reactivate
@@ -156,7 +151,8 @@ def setup_password(body: SetupPasswordIn, request: Request, db: Session = Depend
     """
     Set a password from a one-time link: an invite from a super admin, or a
     forgot-password email. It doesn't sign the person in: they sign in with the
-    new password next. Any other session for the account is ended.
+    new password next. Any other session for the account is ended, and the
+    person joins this edition's team.
     """
     public_form_limiter.check(f"setup:{client_ip(request)}")
     staff = db.scalar(select(models.Staff).where(models.Staff.setup_token_hash == oauth2.hash_setup_token(body.token)))
@@ -167,6 +163,7 @@ def setup_password(body: SetupPasswordIn, request: Request, db: Session = Depend
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account isn't active yet.")
 
     staff.password = utils.hash(body.password)
+    staff.join_edition(settings.CURRENT_EDITION)  # setting up or resetting a password puts you on this year's team
     staff.setup_token_hash = None
     staff.setup_token_expires_at = None
     staff.token_version += 1

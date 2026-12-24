@@ -60,6 +60,11 @@ class Staff(Base):
     def edition_years(self) -> list[int]:
         return sorted(e.edition for e in self.editions)
 
+    def join_edition(self, year: int) -> None:
+        """Put this person on that edition's team (no-op if they're already on it)."""
+        if year not in self.edition_years:
+            self.editions.append(StaffEdition(edition=year))
+
 
 class StaffEdition(Base):
     __tablename__ = "staff_editions"

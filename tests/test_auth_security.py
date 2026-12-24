@@ -283,3 +283,32 @@ def test_cors_only_allows_listed_sites(client):
 def test_editions_are_public(client):
     r = client.get("/api/editions")
     assert r.status_code == 200 and r.json()[0]["year"] == 2026 and r.json()[0]["is_current"] is True
+
+
+def _on_2025_only(db, staff):
+    row = db.get(models.Staff, staff.id)
+    row.editions = [models.StaffEdition(edition=2025)]
+    db.commit()
+
+
+def test_approving_someone_puts_them_on_this_years_team(client, db, make_staff, login, monkeypatch):
+    monkeypatch.setattr("app.services.mailer.send_approval", lambda *a: True)
+    admin, pw = make_staff("super-admin")
+    pending, _ = make_staff("user", status="pending")
+    _on_2025_only(db, pending)
+    r = client.patch(f"/api/staff/{pending.id}", json={"status": "active"}, headers=login(admin.email, pw))
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    assert db.get(models.Staff, pending.id).edition_years == [2025, 2026]
+
+
+def test_setting_or_resetting_a_password_puts_them_on_this_years_team(client, db, make_staff):
+    staff, _ = make_staff("user")
+    _on_2025_only(db, staff)
+    token, token_hash, expires = oauth2.new_setup_token()
+    row = db.get(models.Staff, staff.id)
+    row.setup_token_hash, row.setup_token_expires_at = token_hash, expires
+    db.commit()
+    assert client.post("/api/auth/setup-password", json={"token": token, "password": "a-fresh-password"}).status_code == 200
+    db.expire_all()
+    assert db.get(models.Staff, staff.id).edition_years == [2025, 2026]

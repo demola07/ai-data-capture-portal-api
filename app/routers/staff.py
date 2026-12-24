@@ -73,11 +73,15 @@ def update_staff(
         # Stops a super admin locking themselves (and possibly everyone) out
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You can't change your own role or status.")
 
-    if "editions" in changes:
+    editions_given = "editions" in changes
+    if editions_given:
         years = _valid_editions(db, changes.pop("editions") or [])
         staff.editions = [models.StaffEdition(edition=y) for y in years]
     revoke = ("role" in changes and changes["role"] != staff.role) or changes.get("status") == "deactivated"
     approved = staff.status == "pending" and changes.get("status") == "active"
+    activated = staff.status != "active" and changes.get("status") == "active"  # approved, or reactivated
+    if activated and not editions_given:
+        staff.join_edition(settings.CURRENT_EDITION)  # approving someone puts them on this year's team
     for key, value in changes.items():
         setattr(staff, key, value)
     if revoke:
