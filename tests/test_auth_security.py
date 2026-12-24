@@ -105,6 +105,25 @@ def test_deactivated_tokens_stop_working(client, make_staff, login):
     assert client.get("/api/auth/me", headers=old).status_code == 401
 
 
+def test_deactivated_staff_lose_every_session_and_all_access(client, make_staff, login):
+    """Every device they were signed in on stops working at once, for reads and writes, and they can't sign back in."""
+    admin, pw = make_staff("super-admin")
+    target, tpw = make_staff("admin")
+    phone, laptop = login(target.email, tpw), login(target.email, tpw)
+    assert client.get("/api/converts", headers=phone).status_code == 200
+
+    client.patch(f"/api/staff/{target.id}", json={"status": "deactivated"}, headers=login(admin.email, pw))
+    for session in (phone, laptop):
+        assert client.get("/api/converts", headers=session).status_code == 401
+        assert client.get("/api/counsellees", headers=session).status_code == 401
+        assert client.get("/api/staff", headers=session).status_code == 401
+        assert client.get("/api/settings", headers=session).status_code == 401
+        assert client.post("/api/converts", json={"name": "Should not save"}, headers=session).status_code == 401
+        assert client.patch("/api/converts", json={"ids": [1], "patch": {}}, headers=session).status_code == 401
+    r = client.post("/api/login", data={"username": target.email, "password": tpw})
+    assert r.status_code == 403 and "deactivated" in r.json()["detail"]
+
+
 def test_record_routes_require_sign_in(client):
     assert client.get("/api/converts").status_code == 401
     assert client.get("/api/counsellees").status_code == 401
