@@ -119,7 +119,8 @@ def test_invite_gives_a_single_use_setup_link(client, make_staff, login):
     token = r.json()["setup_link"]["url"].split("token=")[1]
 
     r = client.post("/api/auth/setup-password", json={"token": token, "password": "brand-new-password"})
-    assert r.status_code == 200 and r.json()["user"]["role"] == "admin"
+    assert r.status_code == 200 and r.json()["email"] == "newadmin@ymrtest.org"
+    assert "access_token" not in r.json()  # no session: they sign in with the new password
     assert client.post("/api/auth/setup-password", json={"token": token, "password": "another-password"}).status_code == 400
     assert client.post("/api/login", data={"username": "newadmin@ymrtest.org", "password": "brand-new-password"}).status_code == 200
 

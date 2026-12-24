@@ -10,7 +10,7 @@ from .. import models, oauth2, utils
 from ..config import settings
 from ..database import get_db
 from ..services import mailer
-from ..staff_schemas import ChangePasswordIn, ForgotPasswordIn, LoginResponse, SetupPasswordIn, SignupIn, StaffOut
+from ..staff_schemas import ChangePasswordIn, ForgotPasswordIn, LoginResponse, SetupPasswordIn, SetupPasswordOut, SignupIn, StaffOut
 from ..utils.rate_limit import client_ip, login_limiter, public_form_limiter
 
 router = APIRouter(tags=["Authentication"])
@@ -116,9 +116,13 @@ def forgot_password(body: ForgotPasswordIn, request: Request, background: Backgr
     return {"status": "If that email belongs to an approved team member, a reset link is on its way."}
 
 
-@router.post("/auth/setup-password", response_model=LoginResponse)
+@router.post("/auth/setup-password", response_model=SetupPasswordOut)
 def setup_password(body: SetupPasswordIn, request: Request, db: Session = Depends(get_db)):
-    """Set a password from a one-time link: an invite from a super admin, or a forgot-password email."""
+    """
+    Set a password from a one-time link: an invite from a super admin, or a
+    forgot-password email. It doesn't sign the person in: they sign in with the
+    new password next. Any other session for the account is ended.
+    """
     public_form_limiter.check(f"setup:{client_ip(request)}")
     staff = db.scalar(select(models.Staff).where(models.Staff.setup_token_hash == oauth2.hash_setup_token(body.token)))
     now = datetime.now(timezone.utc)
@@ -131,8 +135,6 @@ def setup_password(body: SetupPasswordIn, request: Request, db: Session = Depend
     staff.setup_token_hash = None
     staff.setup_token_expires_at = None
     staff.token_version += 1
-    staff.last_active_at = now
     db.commit()
-    db.refresh(staff)
-    return _login_response(staff)
+    return SetupPasswordOut(status="Password saved. Sign in with your new password.", email=staff.email)
 

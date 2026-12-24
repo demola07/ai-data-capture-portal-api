@@ -90,6 +90,12 @@ class ChangePasswordIn(BaseModel):
         return _password_rules(v)
 
 
+class SetupPasswordOut(BaseModel):
+    """Password saved. No session: the person signs in with the new password next."""
+    status: str
+    email: str
+
+
 class SetupPasswordIn(BaseModel):
     token: str = Field(min_length=20, max_length=200)
     password: str
