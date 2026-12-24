@@ -1,7 +1,7 @@
 """Sign-in, sign-up (pending approval), password change and one-time setup links."""
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security.oauth2 import OAuth2PasswordRequestForm
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -98,10 +98,11 @@ def change_password(body: ChangePasswordIn, current_user: models.Staff = Depends
 
 
 @router.post("/auth/forgot-password", status_code=status.HTTP_202_ACCEPTED)
-def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
+def forgot_password(body: ForgotPasswordIn, request: Request, background: BackgroundTasks, db: Session = Depends(get_db)):
     """
     Email a one-time reset link to an approved team member. The answer is the
-    same whether or not the email belongs to anyone.
+    same, and as quick, whether or not the email belongs to anyone: the email
+    goes out after the response.
     """
     public_form_limiter.check(f"forgot:{client_ip(request)}")
     staff = db.scalar(select(models.Staff).where(models.Staff.email == body.email.lower()))
@@ -111,7 +112,7 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
         staff.setup_token_expires_at = expires
         db.commit()
         url = f"{settings.PUBLIC_SITE_URL.rstrip('/')}/setup-password?token={token}&reset=1"
-        mailer.send_password_reset(staff.email, staff.name, url, settings.RESET_LINK_TTL_HOURS)
+        background.add_task(mailer.send_password_reset, staff.email, staff.name, url, settings.RESET_LINK_TTL_HOURS)
     return {"status": "If that email belongs to an approved team member, a reset link is on its way."}
 
 

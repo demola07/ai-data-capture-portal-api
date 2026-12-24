@@ -52,16 +52,18 @@ class Settings(BaseSettings):
     GOOGLE_API_KEY: str = ""
     AI_MODEL_PROVIDER: str = "openai"  # gemini, openai, anthropic
 
-    # --- Email (Brevo transactional) -----------------------------------
-    BREVO_API_KEY: str = ""
-    MAIL_FROM_EMAIL: str = "counselling@ymrcounselling.com"
-    MAIL_FROM_NAME: str = "YMR Counselling"
-
-    # --- Notifications (rebuilt last; kept so the old code still imports) --
-    EMAIL_PROVIDER: str = "termii"
+    # --- Termii: transactional email + SMS --------------------------------
+    # Base URL: each Termii account has its own, shown on the dashboard.
+    TERMII_BASE_URL: str = "https://v3.api.termii.com"
     TERMII_API_KEY: str = ""
-    TERMII_SENDER_ID: str = ""
-    TERMII_EMAIL_CONFIG_ID: str = ""
+    TERMII_SENDER_ID: str = "YMRFollowUp"  # approved SMS sender ID
+    TERMII_SMS_CHANNEL: str = "generic"  # "dnd" once Termii activates the DND route
+    TERMII_EMAIL_CONFIG_ID: str = ""  # Termii dashboard: email configuration (sender)
+    TERMII_TEMPLATE_PASSWORD_RESET: str = ""  # template ids from the Termii dashboard
+    TERMII_TEMPLATE_APPROVAL: str = ""
+
+    # --- Older notification code (not mounted; kept so it still imports) --
+    EMAIL_PROVIDER: str = "termii"
     DEFAULT_FROM_EMAIL: str = ""
     TELEGRAM_LINK: str = ""
     SMS_PROVIDER: str = "termii"

@@ -1,7 +1,7 @@
 """The counselling team: listing, approvals, roles, invites and setup links."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -63,6 +63,7 @@ def get_staff(staff_id: int, db: Session = Depends(get_db), _: models.Staff = De
 def update_staff(
     staff_id: int,
     body: StaffUpdateIn,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: models.Staff = Depends(oauth2.require(Permission.ACCESS_MANAGE)),
 ):
@@ -86,7 +87,7 @@ def update_staff(
     db.commit()
     db.refresh(staff)
     if approved and staff.password:
-        mailer.send_approval(staff.email, staff.name, f"{settings.PUBLIC_SITE_URL.rstrip('/')}/login")
+        background.add_task(mailer.send_approval, staff.email, staff.name, f"{settings.PUBLIC_SITE_URL.rstrip('/')}/login")
     return StaffOut.of(staff)
 
 
