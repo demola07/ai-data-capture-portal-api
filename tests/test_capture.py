@@ -40,7 +40,8 @@ from app import oauth2
 @pytest.fixture
 def mock_auth():
     # Bypass authentication for testing using dependency overrides
-    mock_user = MagicMock(role="admin")
+    mock_user = MagicMock(role="admin", id=None)
+    mock_user.name = "Test admin"  # uploads are recorded against the person
     app.dependency_overrides[oauth2.get_current_user] = lambda: mock_user
     yield mock_user
     app.dependency_overrides = {}

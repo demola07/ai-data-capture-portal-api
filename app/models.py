@@ -299,3 +299,22 @@ class AppSetting(Base):
     value = Column(JSONB, nullable=False)
     updated_by = Column(String, nullable=True)
     updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"), onupdate=text("now()"))
+
+
+class CaptureUpload(Base):
+    """One request to the AI card reader: who sent it, how many cards, and how many couldn't be read.
+
+    Cards dropped together share a batch id, which keeps them on one activity-log line.
+    """
+    __tablename__ = "capture_uploads"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    edition = Column(Integer, ForeignKey("editions.year"), nullable=False, index=True)
+    staff_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    staff_name = Column(String, nullable=False)
+    batch = Column(String(64), nullable=True, index=True)
+    activity_id = Column(Integer, ForeignKey("activity_log.id", ondelete="SET NULL"), nullable=True)
+    cards = Column(Integer, nullable=False)
+    failed = Column(Integer, nullable=False, server_default=text("0"))
+    model = Column(String, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
