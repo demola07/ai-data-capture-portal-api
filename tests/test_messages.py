@@ -133,3 +133,33 @@ def test_options_list_values_with_counts(client, make_staff, login, people, town
     topics = next(f for f in opts["groups"]["counsellees"]["fields"] if f["key"] == "topics")["values"]
     assert any(t["value"] == "Grief & loss" for t in topics)
     assert set(opts["channels"]) == {"sms", "email"}
+
+
+def test_typed_in_numbers_and_emails(client, make_staff, login, people, town, termii_ok, db):
+    boss, pw = make_staff("super-admin")
+    h = login(boss.email, pw)
+    typed = ["Tolu Bello 0809 777 1234\n+234 809 777 5678, someone@ymrtest.org", "Ada again 08031111111", "not a number", "12"]
+    audience = {"edition": 2026, "groups": [{"kind": "converts", "filters": {"state": [town]}}], "typed": typed}
+
+    sms = client.post("/api/messages/preview", json={"channel": "sms", "audience": audience}, headers=h).json()
+    # The group's 2 + Tolu + the bare number; Ada's number merges with Ada; the email can't get an SMS
+    assert (sms["recipients"], sms["typed"], sms["typed_other_channel"], sms["typed_invalid_count"]) == (4, 4, 1, 2)
+    assert sms["typed_invalid"] == ["not a number", "12"]
+    assert sms["by_kind"] == {"convert": 2, "other": 2}
+    assert sms["label"].endswith("+ 4 typed in")
+
+    only = client.post("/api/messages", json={"channel": "sms", "message": "Hi {name}, see you!", "audience": {"edition": 2026, "typed": typed[:1]}}, headers=h)
+    assert only.status_code == 202, only.text
+    texts = {to: text for kind, to, text in termii_ok}
+    assert texts == {"2348097771234": "Hi Tolu, see you!", "2348097775678": "Hi there, see you!"}
+    rows = db.query(models.MessageRecipient).filter(models.MessageRecipient.batch_id == only.json()["id"]).all()
+    assert {(r.kind, r.person_id, r.name) for r in rows} == {("other", None, "Tolu Bello"), ("other", None, None)}
+
+    email = client.post("/api/messages/preview", json={"channel": "email", "audience": {"edition": 2026, "typed": typed}}, headers=h).json()
+    assert (email["recipients"], email["typed_other_channel"], email["no_address"]) == (1, 3, 0)
+
+
+def test_no_send_to_myself(client, make_staff, login):
+    boss, pw = make_staff("super-admin")
+    r = client.post("/api/messages/test", json={"channel": "sms", "message": "hi"}, headers=login(boss.email, pw))
+    assert r.status_code in (404, 405)

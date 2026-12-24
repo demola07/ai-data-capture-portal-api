@@ -1,7 +1,7 @@
 """Email and SMS from the portal to converts, counsellees and the team.
 
-Super admins pick who gets it (groups narrowed by filters, and people picked by name), preview
-the count, send themselves a test, then send. Admins can see the history. Sending happens after
+Super admins pick who gets it (groups narrowed by filters, people picked by name, and phone
+numbers or emails typed in), preview the count, then send. Admins can see the history. Sending happens after
 the request returns; the history shows progress and each person's result.
 """
 from datetime import datetime, timezone
@@ -22,7 +22,7 @@ from ..utils.rate_limit import RateLimiter
 from .records import _edition
 
 router = APIRouter(prefix="/messages", tags=["Messages"])
-send_limiter = RateLimiter(limit=30, window_seconds=60 * 60)  # per super admin: sends and tests
+send_limiter = RateLimiter(limit=30, window_seconds=60 * 60)  # sends per super admin
 
 NOT_READY = {
     "sms": "SMS isn't set up yet (Termii API key or sender ID missing).",
@@ -92,30 +92,18 @@ def preview(body: PreviewIn, db: Session = Depends(get_db), _: models.Staff = De
     body.audience.edition = _edition(db, body.audience.edition)
     people, opted_out = messaging.resolve(db, body.audience)
     reach, missing, dupes = messaging.recipients(people, body.channel)
+    typed, bad = messaging.parse_typed(body.audience.typed)
+    other_channel = sum(1 for p in typed if not messaging.address(p, body.channel))
     by_kind: dict[str, int] = {}
     for p, _a in reach:
         by_kind[p.kind] = by_kind.get(p.kind, 0) + 1
     return {
-        "people": len(people), "recipients": len(reach), "no_address": missing, "duplicates": dupes, "opted_out": opted_out,
+        "people": len(people), "recipients": len(reach), "no_address": missing - other_channel, "duplicates": dupes, "opted_out": opted_out,
+        "typed": len(typed), "typed_other_channel": other_channel, "typed_invalid": bad[:20], "typed_invalid_count": len(bad),
         "by_kind": by_kind, "label": messaging.label(db, body.audience),
-        "sample": [{"kind": p.kind, "name": p.name or "Unnamed"} for p, _a in reach[:8]],
+        "sample": [{"kind": p.kind, "name": p.name or (a if p.kind == "other" else "Unnamed")} for p, a in reach[:8]],
         "too_many": len(reach) > messaging.MAX_RECIPIENTS,
     }
-
-
-@router.post("/test")
-def send_test(body: Content, db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.require(Permission.NOTIFICATIONS_SEND))):
-    """Send the message to yourself first, exactly as others will get it."""
-    _ready(body.channel)
-    send_limiter.check(f"msg:{actor.id}")
-    me = messaging.Person("staff", actor.id, actor.name, actor.email, actor.phone_number)
-    to = messaging.address(me, body.channel)
-    if not to:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Your account has no phone number to send a test to. Add one on your profile." if body.channel == "sms" else "Your account's email can't be used.")
-    message_id, error = messaging.send_one(body.channel, me, to, body.subject, body.heading, body.message)
-    if not message_id:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Termii didn't accept it: {error}")
-    return {"status": "sent", "to": to if body.channel == "email" else f"…{to[-4:]}"}
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)

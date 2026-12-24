@@ -1,7 +1,7 @@
 """Messages from the portal: work out who gets one, personalise it, and send it through Termii.
 
 An audience is a list of groups (converts, counsellees, the team), each narrowed by filters, plus
-people picked by name. Within a filter the values are alternatives (Lagos OR Ogun); separate
+people picked by name, plus phone numbers and emails typed in that needn't be in the portal at all. Within a filter the values are alternatives (Lagos OR Ogun); separate
 filters must all match (in Lagos AND not yet contacted). Converts who said they don't want to be
 followed up are always left out. Anyone who appears twice gets the message once.
 """
@@ -37,7 +37,9 @@ REASON = {
     "convert": "You're getting this because you filled in a new-believer card or form at YMR.",
     "counsellee": "You're getting this because you asked to talk to a counsellor at YMR.",
     "staff": "You're getting this because you serve on the YMR Counselling & Follow-up team.",
+    "other": "You're getting this from the YMR Counselling & Follow-up team.",
 }
+MAX_TYPED = 2000
 
 # Labels for stored values, matching the portal
 VALUE_LABELS: dict[str, dict[Any, str]] = {
@@ -111,12 +113,14 @@ class Audience(BaseModel):
     edition: Optional[int] = None
     groups: list[Group] = []
     people: list[Picked] = Field(default=[], max_length=MAX_RECIPIENTS)
+    # Phone numbers or emails typed in, one per entry, optionally with a name: "Ada Obi 0803 111 1111"
+    typed: list[str] = Field(default=[], max_length=MAX_TYPED)
 
 
 @dataclass
 class Person:
-    kind: str  # convert | counsellee | staff
-    id: int
+    kind: str  # convert | counsellee | staff | other (typed in)
+    id: Optional[int]
     name: Optional[str]
     email: Optional[str]
     phone: Optional[str]
@@ -166,6 +170,33 @@ def _person(kind: str, row) -> Person:
     return Person(PERSON_KIND[kind], row.id, row.name, row.email, row.phone_number)
 
 
+_EMAIL_IN = re.compile(r"[^@\s<>\"',;()]+@[^@\s<>\"',;()]+\.[A-Za-z]{2,}")
+_PHONE_IN = re.compile(r"(?:\+|00)?\d[\d\s().-]{6,}\d")
+
+
+def parse_typed(entries: list[str]) -> tuple[list[Person], list[str]]:
+    """Turn typed entries into people with an email or a phone (and a name if one was written
+    alongside), plus the entries that hold neither. An entry may itself hold several lines."""
+    chunks = [c.strip() for e in entries for c in re.split(r"[\n,;]+", e or "") if c.strip()]
+    people, bad = [], []
+    for c in chunks[:MAX_TYPED]:
+        email = phone = None
+        m = _EMAIL_IN.search(c)
+        if m:
+            email = m.group(0).lower()
+        else:
+            m = _PHONE_IN.search(c)
+            if m and termii.normalize_phone(m.group(0)):
+                phone = m.group(0)
+        if not m or not (email or phone):
+            bad.append(c[:80])
+            continue
+        name = re.sub(r"[<>\"'():|-]+", " ", c[: m.start()] + " " + c[m.end():])
+        name = " ".join(name.split())[:120] or None
+        people.append(Person("other", None, name, email, phone))
+    return people, bad
+
+
 def resolve(db: Session, audience: Audience) -> tuple[list[Person], int]:
     """Everyone the audience covers, in a stable order, and how many converts were left out because they opted out."""
     edition = audience.edition or settings.CURRENT_EDITION
@@ -188,6 +219,9 @@ def resolve(db: Session, audience: Audience) -> tuple[list[Person], int]:
             if group == "team" and row.status != "active":
                 continue
             out.setdefault((kind, row.id), _person(group, row))
+    typed, _bad = parse_typed(audience.typed)
+    for i, p in enumerate(typed):
+        out.setdefault(("other", -i - 1), p)
     skipped: set[int] = set()
     for g in audience.groups:
         if g.kind == "converts":
@@ -241,10 +275,15 @@ def label(db: Session, audience: Audience) -> str:
                 bits.append(", ".join(_value_label(f.key, v, names) for v in vals))
         parts.append(" · ".join(bits))
     text = " and ".join(parts)
+    extra = []
     if audience.people:
         n = len(audience.people)
-        picked = f"{n} {'person' if n == 1 else 'people'} picked"
-        text = f"{text} + {picked}" if text else picked
+        extra.append(f"{n} {'person' if n == 1 else 'people'} picked")
+    typed, _bad = parse_typed(audience.typed)
+    if typed:
+        extra.append(f"{len(typed)} typed in")
+    if extra:
+        text = " + ".join([text, *extra]) if text else " + ".join(extra)
     return text[:300] or "Nobody"
 
 

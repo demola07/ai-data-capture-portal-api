@@ -349,8 +349,8 @@ class MessageRecipient(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     batch_id = Column(Integer, ForeignKey("message_batches.id", ondelete="CASCADE"), nullable=False, index=True)
-    kind = Column(String, nullable=False)  # convert | counsellee | staff
-    person_id = Column(Integer, nullable=False)
+    kind = Column(String, nullable=False)  # convert | counsellee | staff | other (typed in)
+    person_id = Column(Integer, nullable=True)  # empty for a number or email typed in
     name = Column(String, nullable=True)
     address = Column(String, nullable=False)  # phone number or email
     status = Column(String, nullable=False, server_default="pending")  # pending | sent | failed
