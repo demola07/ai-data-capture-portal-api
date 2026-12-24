@@ -318,3 +318,44 @@ class CaptureUpload(Base):
     failed = Column(Integer, nullable=False, server_default=text("0"))
     model = Column(String, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+
+
+class MessageBatch(Base):
+    """One email or SMS a super admin sent from the portal, to a group of people."""
+    __tablename__ = "message_batches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    edition = Column(Integer, ForeignKey("editions.year"), nullable=False, index=True)
+    channel = Column(String, nullable=False)  # sms | email
+    subject = Column(String, nullable=True)  # email only
+    heading = Column(String, nullable=True)  # email only
+    body = Column(Text, nullable=False)
+    audience = Column(JSONB, nullable=False)  # the filters, as chosen
+    audience_label = Column(String, nullable=False)
+    status = Column(String, nullable=False, server_default="sending")  # sending | sent | partial | failed
+    total = Column(Integer, nullable=False, server_default=text("0"))
+    sent = Column(Integer, nullable=False, server_default=text("0"))
+    failed = Column(Integer, nullable=False, server_default=text("0"))
+    created_by = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
+    created_by_name = Column(String, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=text("now()"))
+    finished_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+    recipients = relationship("MessageRecipient", cascade="all, delete-orphan", lazy="noload", back_populates="batch")
+
+
+class MessageRecipient(Base):
+    __tablename__ = "message_recipients"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    batch_id = Column(Integer, ForeignKey("message_batches.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String, nullable=False)  # convert | counsellee | staff
+    person_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=True)
+    address = Column(String, nullable=False)  # phone number or email
+    status = Column(String, nullable=False, server_default="pending")  # pending | sent | failed
+    message_id = Column(String, nullable=True)
+    error = Column(String, nullable=True)
+    sent_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+    batch = relationship("MessageBatch", back_populates="recipients")

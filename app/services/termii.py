@@ -26,14 +26,14 @@ def sms_configured() -> bool:
     return bool(settings.TERMII_API_KEY and settings.TERMII_SENDER_ID)
 
 
-def _post(path: str, payload: dict, what: str) -> Optional[str]:
-    """POST to Termii. Returns the message id on success, None on any failure."""
+def post(path: str, payload: dict, what: str) -> tuple[Optional[str], Optional[str]]:
+    """POST to Termii. Returns (message id, None) on success, (None, reason) on any failure."""
     url = settings.TERMII_BASE_URL.rstrip("/") + path
     try:
         r = httpx.post(url, json={**payload, "api_key": settings.TERMII_API_KEY}, timeout=TIMEOUT)
     except httpx.HTTPError as e:
         logger.error("Termii %s: request failed (%s)", what, type(e).__name__)
-        return None
+        return None, "Couldn't reach Termii"
     try:
         data = r.json()
     except ValueError:
@@ -41,14 +41,24 @@ def _post(path: str, payload: dict, what: str) -> Optional[str]:
     if r.status_code < 300 and str(data.get("code", "")).lower() == "ok":
         message_id = str(data.get("message_id") or data.get("message_id_str") or "")
         logger.info("Termii %s: sent (message_id=%s)", what, message_id or "?")
-        return message_id or "ok"
+        return message_id or "ok", None
     reason = str(data.get("message") or data.get("error") or "")[:200]
     logger.error("Termii %s: rejected (HTTP %s) %s", what, r.status_code, reason)
-    return None
+    return None, reason or f"Termii refused it (HTTP {r.status_code})"
+
+
+def _post(path: str, payload: dict, what: str) -> Optional[str]:
+    """POST to Termii. Returns the message id on success, None on any failure."""
+    return post(path, payload, what)[0]
 
 
 def send_template_email(to_email: str, subject: str, template_id: str, variables: dict[str, str], what: str) -> Optional[str]:
-    return _post(
+    return template_email(to_email, subject, template_id, variables, what)[0]
+
+
+def template_email(to_email: str, subject: str, template_id: str, variables: dict[str, str], what: str) -> tuple[Optional[str], Optional[str]]:
+    """Send one template email. Returns (message id, None) or (None, reason)."""
+    return post(
         "/api/templates/send-email",
         {
             "email": to_email,
@@ -88,12 +98,13 @@ def normalize_phone(raw: Optional[str]) -> Optional[str]:
     return d if 8 <= len(d) <= 15 else None
 
 
-def send_sms(phone: str, text: str, what: str) -> Optional[str]:
+def sms(phone: str, text: str, what: str) -> tuple[Optional[str], Optional[str]]:
+    """Send one SMS. Returns (message id, None) or (None, reason)."""
     to = normalize_phone(phone)
     if to is None:
         logger.warning("Termii %s: not a usable phone number", what)
-        return None
-    return _post(
+        return None, "Not a usable phone number"
+    return post(
         "/api/sms/send",
         {
             "to": to,
@@ -104,3 +115,24 @@ def send_sms(phone: str, text: str, what: str) -> Optional[str]:
         },
         what,
     )
+
+
+def send_sms(phone: str, text: str, what: str) -> Optional[str]:
+    return sms(phone, text, what)[0]
+
+
+def balance() -> Optional[dict]:
+    """The Termii account balance, e.g. {"balance": 1520.5, "currency": "NGN"}; None if it can't be read."""
+    if not settings.TERMII_API_KEY:
+        return None
+    try:
+        r = httpx.get(settings.TERMII_BASE_URL.rstrip("/") + "/api/get-balance", params={"api_key": settings.TERMII_API_KEY}, timeout=TIMEOUT)
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        return None
+    if r.status_code >= 300 or "balance" not in data:
+        return None
+    try:
+        return {"balance": float(data["balance"]), "currency": str(data.get("currency") or "NGN")}
+    except (TypeError, ValueError):
+        return None

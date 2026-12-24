@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     TERMII_TEMPLATE_APPROVAL: str = ""
     TERMII_TEMPLATE_APPLICATION_RECEIVED: str = ""
     TERMII_TEMPLATE_WELCOME_BACK: str = ""
+    TERMII_TEMPLATE_MESSAGE: str = ""  # the one general template for messages sent from the portal
+    # Shown in the footer of every message email; change here, no new template approval needed
+    MESSAGE_CONTACT_PHONES: str = "+234 816 249 5328 or +234 705 165 3148"
+    MESSAGE_CONTACT_EMAIL: str = "ymrcounsellingfollowup@gmail.com"
 
     # --- Older notification code (not mounted; kept so it still imports) --
     EMAIL_PROVIDER: str = "termii"
