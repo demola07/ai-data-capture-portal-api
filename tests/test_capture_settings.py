@@ -88,6 +88,7 @@ def test_super_admin_turns_capture_off_and_it_is_enforced(client, db, make_staff
     assert fake_claude.calls == []  # nothing was sent to Claude
     assert client.post("/api/converts", json={"name": "Typed In"}, headers=user_h).status_code == 403
     assert client.post("/api/converts/batch", json=[{"name": "Typed In"}], headers=user_h).status_code == 403
+    assert client.post("/api/counsellees", json={"name": "Typed In"}, headers=boss_h).status_code == 403
     assert _upload(client, boss_h).status_code == 403  # off is off for everyone, super admins included
 
     assert client.patch("/api/settings", json={"capture_enabled": True}, headers=boss_h).status_code == 200

@@ -29,7 +29,7 @@ from ..records_schemas import (
 )
 from ..services.records import log_activity, new_reference, note
 from ..services.triage import triage
-from .app_settings import capture_must_be_on  # these two routes are the capture page's save
+from .app_settings import capture_must_be_on  # the capture page saves through these routes
 
 router = APIRouter(tags=["Records"])
 
@@ -191,7 +191,7 @@ def new_counsellee(db: Session, body: CounselleeIn, actor: Optional[models.Staff
     return row
 
 
-@router.post("/counsellees", status_code=status.HTTP_201_CREATED, response_model=CounselleeOut)
+@router.post("/counsellees", status_code=status.HTTP_201_CREATED, response_model=CounselleeOut, dependencies=[Depends(capture_must_be_on)])
 def create_counsellee(body: CounselleeIn, db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.require(Permission.COUNSELLEES_WRITE))):
     row = new_counsellee(db, body, actor)
     log_activity(db, actor, "create", "registered counsellee", row.name or row.reference, row.edition)
