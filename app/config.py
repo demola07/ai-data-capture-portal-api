@@ -40,17 +40,8 @@ class Settings(BaseSettings):
     # Optional regex for preview deployments, e.g. ^https://ymr-counselling-.*\.vercel\.app$
     CORS_ORIGIN_REGEX: str = ""
 
-    # --- AWS (form images) ----------------------------------------------
-    AWS_ACCESS_KEY: str = ""
-    AWS_SECRET_KEY: str = ""
-    AWS_REGION: str = "us-east-1"
-    S3_BUCKET: str = ""
-
     # --- AI extraction --------------------------------------------------
-    OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
-    GOOGLE_API_KEY: str = ""
-    AI_MODEL_PROVIDER: str = "anthropic"  # anthropic (Claude); openai and gemini are kept as fallbacks
     # Claude model for the card reader until a super admin picks one in Settings
     ANTHROPIC_MODEL: str = "claude-opus-5-6"
     # Claude model for the portal's data assistant (Ask the data)
@@ -73,20 +64,6 @@ class Settings(BaseSettings):
     # Shown in the footer of every message email; change here, no new template approval needed
     MESSAGE_CONTACT_PHONES: str = "+234 816 249 5328 or +234 705 165 3148"
     MESSAGE_CONTACT_EMAIL: str = "ymrcounsellingfollowup@gmail.com"
-
-    # --- Older notification code (not mounted; kept so it still imports) --
-    EMAIL_PROVIDER: str = "termii"
-    DEFAULT_FROM_EMAIL: str = ""
-    TELEGRAM_LINK: str = ""
-    SMS_PROVIDER: str = "termii"
-    TWILIO_ACCOUNT_SID: str = ""
-    TWILIO_AUTH_TOKEN: str = ""
-    TWILIO_PHONE_NUMBER: str = ""
-    WHATSAPP_PROVIDER: str = "termii"
-
-    @property
-    def BUCKET_NAME(self) -> str:
-        return self.S3_BUCKET
 
     @cached_property
     def database_url(self) -> str:

@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 from .config import settings
-from .routers import app_settings, assistant, auth, staff, editions, records, public, insights, upload, capture, stats, notify, messages
+from .routers import app_settings, assistant, auth, staff, editions, records, public, insights, capture, notify, messages
 from .database import engine
 from sqlalchemy import text
 
@@ -40,10 +40,8 @@ api_router.include_router(staff.router)
 api_router.include_router(editions.router)
 api_router.include_router(public.router)
 api_router.include_router(insights.router)
-api_router.include_router(upload.router)
 api_router.include_router(capture.router)
 api_router.include_router(app_settings.router)
-api_router.include_router(stats.router)
 api_router.include_router(notify.router)
 api_router.include_router(messages.router)
 api_router.include_router(assistant.router)

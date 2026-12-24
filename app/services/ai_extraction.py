@@ -1,126 +1,20 @@
-import os
-import json
-import typing
 import abc
 import asyncio
-from fastapi import HTTPException, status
-from google import genai
-from google.genai import types
-import openai
+import base64
+import json
+import typing
+
 import anthropic
+from fastapi import HTTPException
 from ..config import settings
 
-# Abstract Base Class for AI Providers
 class AIProvider(abc.ABC):
+    """Reads one card image into fields (Claude in production; tests swap in fakes)."""
+
     @abc.abstractmethod
     async def extract_data(self, image_bytes: bytes, mime_type: str) -> dict:
         pass
 
-# Gemini Provider (Updated for google-genai SDK)
-class GeminiProvider(AIProvider):
-    def __init__(self):
-        if not settings.GOOGLE_API_KEY:
-             raise HTTPException(status_code=500, detail="GOOGLE_API_KEY not set")
-        
-        # Initialize the client with the API key
-        self.client = genai.Client(api_key=settings.GOOGLE_API_KEY)
-
-    async def extract_data(self, image_bytes: bytes, mime_type: str) -> dict:
-        try:
-            prompt = self._get_prompt()
-            
-            # Use the async client (aio)
-            response = await self.client.aio.models.generate_content(
-                model="gemini-2.0-flash-001",
-                contents=[
-                    types.Content(
-                        role="user",
-                        parts=[
-                            types.Part.from_text(text=prompt),
-                            types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
-                        ]
-                    )
-                ],
-                config=types.GenerateContentConfig(
-                    temperature=0.1,
-                    response_mime_type="application/json"
-                )
-            )
-            return json.loads(response.text)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Gemini Error: {str(e)}")
-
-    def _get_prompt(self):
-        return """
-        Extract the following fields from the handwritten form image and return as JSON:
-        {
-            "name": "string or null",
-            "gender": "string or null",
-            "email": "string or null",
-            "phone_number": "string or null",
-            "date_of_birth": "string or null",
-            "relationship_status": "string or null",
-            "country": "string or null",
-            "state": "string or null",
-            "address": "string or null",
-            "nearest_bus_stop": "string or null",
-            "is_student": boolean (default false),
-            "age_group": "string or null",
-            "school": "string or null",
-            "occupation": "string or null",
-            "denomination": "string or null",
-            "availability_for_follow_up": boolean (default true),
-            "online": boolean (default false)
-        }
-        """
-
-# OpenAI Provider (GPT-4o)
-class OpenAIProvider(AIProvider):
-    def __init__(self):
-        if not settings.OPENAI_API_KEY:
-            raise HTTPException(status_code=500, detail="OPENAI_API_KEY not set")
-        self.client = openai.AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-
-    async def extract_data(self, image_bytes: bytes, mime_type: str) -> dict:
-        import base64
-        base64_image = base64.b64encode(image_bytes).decode('utf-8')
-        
-        try:
-            response = await self.client.chat.completions.create(
-                model="gpt-4o",
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": self._get_prompt()},
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:{mime_type};base64,{base64_image}"
-                                }
-                            }
-                        ]
-                    }
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.1
-            )
-            return json.loads(response.choices[0].message.content)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"OpenAI Error: {str(e)}")
-
-    def _get_prompt(self):
-        return """
-        Extract data from this form image. Return ONLY a valid JSON object with these keys:
-        name, gender, email, phone_number, date_of_birth, relationship_status, country, state, address, 
-        nearest_bus_stop, is_student (bool), age_group, school, occupation, denomination, 
-        availability_for_follow_up (bool), online (bool).
-        Use null for missing fields.
-        """
-
-# Claude Provider: reads one card with structured outputs, so the reply always
-# matches CARD_SCHEMA. Every field is required; "" means blank or unreadable.
-# (No nulls: Claude Haiku 5.5 limits how many fields can allow null.)
 CARD_FIELDS = [
     "name", "gender", "email", "phone_number", "date_of_birth", "relationship_status", "country", "state",
     "address", "nearest_bus_stop", "age_group", "school", "occupation", "denomination",
@@ -164,7 +58,6 @@ class ClaudeProvider(AIProvider):
         self.client = _claude_client()
 
     async def extract_data(self, image_bytes: bytes, mime_type: str) -> dict:
-        import base64
         data = base64.b64encode(image_bytes).decode("utf-8")
         source = {"type": "base64", "media_type": mime_type, "data": data}
         card = {"type": "document", "source": source} if mime_type == "application/pdf" else {"type": "image", "source": source}
@@ -226,20 +119,13 @@ def _capture_slots() -> asyncio.Semaphore:
     return _slots
 
 
-# Factory
 def get_ai_provider(model: typing.Optional[str] = None) -> AIProvider:
-    provider = settings.AI_MODEL_PROVIDER.lower()
-    if provider == "openai":
-        return OpenAIProvider()
-    if provider == "gemini":
-        return GeminiProvider()
     return ClaudeProvider(model or settings.ANTHROPIC_MODEL)
 
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # Claude's per-image limit; the portal shrinks photos before upload
 
 
-# Public API
 async def process_batch(files: list, model: typing.Optional[str] = None) -> typing.List[dict]:
     """Read the uploaded cards, several at once, in their original order.
     A card that fails gives {"error", "file"} instead of fields."""

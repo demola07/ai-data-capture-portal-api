@@ -7,7 +7,9 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from .. import models, oauth2, schemas
+from pydantic import BaseModel
+
+from .. import models, oauth2
 from ..database import get_db
 from ..permissions import Permission
 from ..services import ai_extraction, app_settings
@@ -19,7 +21,25 @@ router = APIRouter(prefix="/capture", tags=["Capture"])
 VALID_TYPES = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
 
 
-class CapturedCard(schemas.ConvertBase):
+class CapturedCard(BaseModel):
+    """What the card reader returns for one card; the portal shows it for checking before saving."""
+    name: Optional[str] = None
+    gender: Optional[str] = None
+    email: Optional[str] = None
+    phone_number: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    relationship_status: Optional[str] = None
+    country: Optional[str] = None
+    state: Optional[str] = None
+    address: Optional[str] = None
+    nearest_bus_stop: Optional[str] = None
+    is_student: bool = False
+    age_group: Optional[str] = None
+    school: Optional[str] = None
+    occupation: Optional[str] = None
+    denomination: Optional[str] = None
+    availability_for_follow_up: bool = True
+    online: bool = False
     confidence: Dict[str, float] = {}
 
 
