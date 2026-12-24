@@ -161,23 +161,37 @@ def delete_converts(body: IdsIn, db: Session = Depends(get_db), actor: models.St
 # ---- counsellees ----------------------------------------------------------------
 
 
+def _only_own(actor: models.Staff) -> Optional[int]:
+    """None if the actor sees every counsellee; their staff id if only those assigned to them."""
+    if has_permission(actor.role, Permission.COUNSELLEES_READ):
+        return None
+    if has_permission(actor.role, Permission.COUNSELLEES_OWN):
+        return actor.id
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your role doesn't allow this action")
+
+
 @router.get("/counsellees", response_model=list[CounselleeOut])
-def list_counsellees(edition: Optional[int] = Query(None), db: Session = Depends(get_db), _: models.Staff = Depends(oauth2.require(Permission.COUNSELLEES_READ))):
+def list_counsellees(edition: Optional[int] = Query(None), db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.get_current_user)):
+    own = _only_own(actor)
     year = _edition(db, edition)
-    return list(db.scalars(select(models.Counsellee).where(models.Counsellee.edition == year).order_by(models.Counsellee.created_at.desc())))
+    q = select(models.Counsellee).where(models.Counsellee.edition == year)
+    if own is not None:
+        q = q.where(models.Counsellee.assigned_to == own)
+    return list(db.scalars(q.order_by(models.Counsellee.created_at.desc())))
 
 
 @router.get("/counsellees/{counsellee_id}", response_model=CounselleeOut)
-def get_counsellee(counsellee_id: int, db: Session = Depends(get_db), _: models.Staff = Depends(oauth2.require(Permission.COUNSELLEES_READ))):
+def get_counsellee(counsellee_id: int, db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.get_current_user)):
+    own = _only_own(actor)
     row = db.get(models.Counsellee, counsellee_id)
-    if row is None:
+    if row is None or (own is not None and row.assigned_to != own):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Counsellee not found")
     return row
 
 
 def new_counsellee(db: Session, body: CounselleeIn, actor: Optional[models.Staff], author: Optional[str] = None) -> models.Counsellee:
     edition = _edition(db, body.edition)
-    topics, urgency = triage(body.counselling_reason, body.topics)
+    topics, urgency = triage(body.counselling_reason, body.topics, body.topic_other)
     row = models.Counsellee(
         **body.model_dump(exclude={"edition", "topics"}),
         edition=edition,
@@ -201,11 +215,25 @@ def create_counsellee(body: CounselleeIn, db: Session = Depends(get_db), actor: 
 
 
 @router.patch("/counsellees", response_model=list[CounselleeOut])
-def update_counsellees(body: BulkCounselleePatch, db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.require(Permission.COUNSELLEES_WRITE))):
+def update_counsellees(body: BulkCounselleePatch, db: Session = Depends(get_db), actor: models.Staff = Depends(oauth2.get_current_user)):
+    own = None if has_permission(actor.role, Permission.COUNSELLEES_WRITE) else _only_own(actor)
     rows = _load(db, models.Counsellee, body.ids)
     changes = body.patch.model_dump(exclude_unset=True)
+    if own is not None:
+        # A counsellor updates only the people assigned to them, and can't hand them on
+        if any(r.assigned_to != own for r in rows):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Some records were not found")
+        if "assigned_to" in changes:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only an admin can reassign a counsellee")
+    report_sent = "session_report" in changes
+    report = ((changes.pop("session_report", None) or "").strip() or None) if report_sent else None
     for row in rows:
         _apply(db, row, changes, actor, "status")
+        if report_sent and report != row.session_report:
+            row.notes.append(note(actor, "note", "Session report updated" if row.session_report else "Session report written"))
+            row.session_report = report
+            row.report_updated_at = datetime.now(timezone.utc)
+            row.report_by = actor.name
         if body.note:
             row.notes.append(note(actor, "note", body.note))
     log_activity(db, actor, "edit", "updated", _label(rows, "counsellee"), rows[0].edition)
@@ -230,10 +258,14 @@ def add_note(kind: str, record_id: int, body: NoteIn, db: Session = Depends(get_
     model, perm = {"converts": (models.Convert, Permission.CONVERTS_WRITE), "counsellees": (models.Counsellee, Permission.COUNSELLEES_WRITE)}.get(kind, (None, None))
     if model is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    # A counsellor may log calls and notes on the counsellees assigned to them
+    own = None
     if not has_permission(actor.role, perm):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your role doesn't allow this action")
+        if model is not models.Counsellee or not has_permission(actor.role, Permission.COUNSELLEES_OWN):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your role doesn't allow this action")
+        own = actor.id
     row = db.get(model, record_id)
-    if row is None:
+    if row is None or (own is not None and row.assigned_to != own):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Record not found")
     entry = note(actor, body.type, body.text)
     row.notes.append(entry)

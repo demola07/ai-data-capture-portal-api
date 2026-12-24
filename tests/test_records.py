@@ -32,7 +32,7 @@ def test_counsellor_role_reads_converts_and_captures_but_cannot_edit(client, as_
     assert created.status_code == 201 and created.json()["edition"] == 2026
     cid = created.json()["id"]
     assert client.patch("/api/converts", json={"ids": [cid], "patch": {"follow_up_status": "contacted"}}, headers=h).status_code == 403
-    assert client.get("/api/counsellees", headers=h).status_code == 403
+    assert client.get("/api/counsellees", headers=h).json() == []  # only those assigned to them
     assert client.post("/api/converts/delete", json={"ids": [cid]}, headers=h).status_code == 403
     assert client.post(f"/api/converts/{cid}/notes", json={"type": "call", "text": "hi"}, headers=h).status_code == 403
 
@@ -101,8 +101,51 @@ def test_counselling_request_is_triaged_and_gets_a_reference(client, as_role):
     assert row["source"] == "web-form" and row["notes"][0]["by"] == "Website"
 
 
-def test_counselling_requires_consent(client):
-    assert client.post("/api/public/counselling-requests", json={**COUNSEL, "consent": False}).status_code == 422
+def test_counselling_needs_no_consent_box(client, as_role):
+    """The form now says details are kept confidential; submitting is agreement."""
+    body = {k: v for k, v in COUNSEL.items() if k != "consent"}
+    r = client.post("/api/public/counselling-requests", json={**body, "topics": ["Finances"], "topic_other": "Visa and travel worries"})
+    assert r.status_code == 201, r.text
+    _, h = as_role("admin")
+    row = next(c for c in client.get("/api/counsellees", headers=h).json() if c["reference"] == r.json()["reference"])
+    assert row["topics"][:1] == ["Finances"] and "Other" in row["topics"] and row["topic_other"] == "Visa and travel worries"
+
+
+def test_counsellor_sees_and_updates_only_their_counsellees(client, as_role, make_staff, login):
+    _, admin = as_role("admin")
+    me, pw = make_staff("user")
+    h = login(me.email, pw)
+    other, _ = make_staff("user")
+    mine = client.post("/api/public/counselling-requests", json=COUNSEL).json()["reference"]
+    theirs = client.post("/api/public/counselling-requests", json={**COUNSEL, "name": "Someone Else"}).json()["reference"]
+    rows = {c["reference"]: c["id"] for c in client.get("/api/counsellees", headers=admin).json()}
+    client.patch("/api/counsellees", json={"ids": [rows[mine]], "patch": {"assigned_to": me.id}}, headers=admin)
+    client.patch("/api/counsellees", json={"ids": [rows[theirs]], "patch": {"assigned_to": other.id}}, headers=admin)
+
+    listed = client.get("/api/counsellees", headers=h).json()
+    assert [c["reference"] for c in listed] == [mine]
+    assert client.get(f"/api/counsellees/{rows[theirs]}", headers=h).status_code == 404
+
+    # Update their details, status and the session report
+    r = client.patch(
+        "/api/counsellees",
+        json={"ids": [rows[mine]], "patch": {"status": "follow-up", "state": "Ogun", "session_report": "  Met after the evening service. Prayed; next call Friday.  "}},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    row = r.json()[0]
+    assert row["status"] == "follow-up" and row["state"] == "Ogun"
+    assert row["session_report"] == "Met after the evening service. Prayed; next call Friday."
+    assert row["report_by"] == me.name and row["report_updated_at"]
+    assert "Session report written" in [n["text"] for n in row["notes"]]
+
+    # Can't hand them on, touch someone else's, or delete
+    assert client.patch("/api/counsellees", json={"ids": [rows[mine]], "patch": {"assigned_to": other.id}}, headers=h).status_code == 403
+    assert client.patch("/api/counsellees", json={"ids": [rows[theirs]], "patch": {"status": "resolved"}}, headers=h).status_code == 404
+    assert client.post("/api/counsellees/delete", json={"ids": [rows[mine]]}, headers=h).status_code == 403
+    # Can log a call on their own, not on someone else's
+    assert client.post(f"/api/counsellees/{rows[mine]}/notes", json={"type": "call", "text": "Called, no answer"}, headers=h).status_code == 201
+    assert client.post(f"/api/counsellees/{rows[theirs]}/notes", json={"type": "call", "text": "x"}, headers=h).status_code == 404
 
 
 def test_new_believer_form_does_not_echo_the_record(client, as_role):

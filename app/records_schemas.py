@@ -88,12 +88,16 @@ class CounselleeOut(PersonOut):
     reference: str
     counselling_reason: Optional[str] = None
     topics: list[str] = []
+    topic_other: Optional[str] = None
     urgency: str
     preferred_mode: Optional[str] = None
     status: str
     session_at: Optional[datetime] = None
     counsellor_comments: Optional[str] = None
     counsellor_name: Optional[str] = None
+    session_report: Optional[str] = None
+    report_updated_at: Optional[datetime] = None
+    report_by: Optional[str] = None
 
 
 # ---- writes ---------------------------------------------------------------
@@ -108,8 +112,9 @@ class ConvertIn(PersonFields):
 
 class CounselleeIn(PersonFields):
     edition: Optional[int] = None
-    counselling_reason: str = Field(default="", max_length=3000)
-    topics: list[str] = Field(default_factory=list, max_length=10)
+    counselling_reason: str = Field(default="", max_length=5000)
+    topics: list[str] = Field(default_factory=list, max_length=12)
+    topic_other: Optional[str] = Field(default=None, max_length=200)
     preferred_mode: Optional[PreferredMode] = None
     source: Source = "manual"
 
@@ -125,9 +130,12 @@ class CounselleePatch(PersonFields):
     status: Optional[CounselleeStatus] = None
     assigned_to: Optional[int] = None
     urgency: Optional[Urgency] = None
-    topics: Optional[list[str]] = Field(default=None, max_length=10)
+    topics: Optional[list[str]] = Field(default=None, max_length=12)
+    topic_other: Optional[str] = Field(default=None, max_length=200)
+    counselling_reason: Optional[str] = Field(default=None, max_length=5000)
     session_at: Optional[datetime] = None
     counsellor_comments: Optional[str] = Field(default=None, max_length=3000)
+    session_report: Optional[str] = Field(default=None, max_length=20000)
     preferred_mode: Optional[PreferredMode] = None
 
 
@@ -165,17 +173,13 @@ class PublicNewBelieverIn(PersonFields):
 class PublicCounsellingIn(PersonFields):
     name: str = Field(min_length=2, max_length=200)
     phone_number: str = Field(min_length=7, max_length=40)
-    counselling_reason: str = Field(min_length=3, max_length=3000)
-    topics: list[str] = Field(default_factory=list, max_length=10)
+    counselling_reason: str = Field(min_length=3, max_length=5000)
+    topics: list[str] = Field(default_factory=list, max_length=12)
+    topic_other: Optional[str] = Field(default=None, max_length=200)
     preferred_mode: PreferredMode = "In person at YMR"
-    consent: bool
-
-    @field_validator("consent")
-    @classmethod
-    def _must_consent(cls, v: bool) -> bool:
-        if not v:
-            raise ValueError("Consent is required to submit a counselling request")
-        return v
+    # The form now says details are kept confidential; submitting is agreement.
+    # Still accepted so older copies of the page keep working.
+    consent: bool = True
 
 
 class PublicCounsellingOut(BaseModel):

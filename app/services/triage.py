@@ -16,6 +16,7 @@ TOPICS = [
     "Addiction & habits",
     "Ministry & calling",
     "Grief & loss",
+    "Other",  # with the person's own words in topic_other
 ]
 
 _RULES: list[tuple[str, re.Pattern]] = [
@@ -33,10 +34,10 @@ _CRISIS = re.compile(r"suicid|kill myself|end it|harm|abuse|danger")
 _SENSITIVE = {"Mental & emotional health", "Addiction & habits", "Grief & loss"}
 
 
-def triage(text: str, chosen: list[str] | None = None) -> tuple[list[str], str]:
-    t = (text or "").lower()
+def triage(text: str, chosen: list[str] | None = None, other: str | None = None) -> tuple[list[str], str]:
+    t = f"{text or ''} {other or ''}".lower()
     found = [topic for topic, rule in _RULES if rule.search(t)]
-    topics = list(dict.fromkeys([*(chosen or []), *found]))
+    topics = list(dict.fromkeys([*(chosen or []), *found, *(["Other"] if (other or "").strip() else [])]))
     topics = [x for x in topics if x in TOPICS] or ["Spiritual growth"]
     if _CRISIS.search(t):
         urgency = "high"

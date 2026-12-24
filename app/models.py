@@ -136,11 +136,16 @@ class Counsellee(Base):
     # triage and case management (2026)
     reference = Column(String, nullable=False, unique=True)
     topics = Column(ARRAY(String), nullable=False, server_default="{}")
+    topic_other = Column(String, nullable=True)  # their own words when no listed topic fits
     urgency = Column(String, nullable=False, server_default="low")  # low | medium | high
     preferred_mode = Column(String, nullable=True)  # In person at YMR | Phone call | WhatsApp
     status = Column(String, nullable=False, server_default="pending")  # pending | assigned | in-session | follow-up | resolved
     assigned_to = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True, index=True)
     session_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    # The assigned counsellor's write-up after meeting them
+    session_report = Column(Text, nullable=True)
+    report_updated_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    report_by = Column(String, nullable=True)
     source = Column(String, nullable=False, server_default="import")
     created_at = Column(TIMESTAMP(timezone=True),
                         nullable=False, server_default=text('now()'))

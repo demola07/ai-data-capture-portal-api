@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 from .config import settings
-from .routers import app_settings, auth, staff, editions, records, public, insights, upload, capture, stats, notify, messages
+from .routers import app_settings, assistant, auth, staff, editions, records, public, insights, upload, capture, stats, notify, messages
 from .database import engine
 from sqlalchemy import text
 
@@ -46,6 +46,7 @@ api_router.include_router(app_settings.router)
 api_router.include_router(stats.router)
 api_router.include_router(notify.router)
 api_router.include_router(messages.router)
+api_router.include_router(assistant.router)
 # Last: records has a catch-all /{kind}/{id}/notes route
 api_router.include_router(records.router)
 # Removed in 3.0: users (open registration), counsellors (public password setup),

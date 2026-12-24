@@ -2,7 +2,8 @@
 What each role may do. Mirrors src/auth/permissions.ts in the portal so the
 UI and the API agree.
 
-  user        - read converts, capture/upload convert forms
+  user        - read converts, capture/upload convert forms, and see, update and
+                write session reports for the counsellees assigned to them
   admin       - read & write all records, analytics, notification history, exports
   super-admin - everything, including sending notifications and managing access
 """
@@ -17,6 +18,7 @@ class Permission(str, Enum):
     CAPTURE_USE = "capture:use"
     COUNSELLEES_READ = "counsellees:read"
     COUNSELLEES_WRITE = "counsellees:write"
+    COUNSELLEES_OWN = "counsellees:own"  # only those assigned to you
     TEAM_READ = "team:read"
     TEAM_WRITE = "team:write"
     ANALYTICS_READ = "analytics:read"
@@ -29,7 +31,7 @@ class Permission(str, Enum):
     RECORDS_DELETE = "records:delete"
 
 
-_USER = {Permission.CONVERTS_READ, Permission.CAPTURE_USE}
+_USER = {Permission.CONVERTS_READ, Permission.CAPTURE_USE, Permission.COUNSELLEES_OWN}
 _ADMIN = _USER | {
     Permission.CONVERTS_WRITE,
     Permission.COUNSELLEES_READ,

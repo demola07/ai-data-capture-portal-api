@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     AI_MODEL_PROVIDER: str = "anthropic"  # anthropic (Claude); openai and gemini are kept as fallbacks
     # Claude model for the card reader until a super admin picks one in Settings
     ANTHROPIC_MODEL: str = "claude-opus-5-6"
+    # Claude model for the portal's data assistant (Ask the data)
+    ASSISTANT_MODEL: str = "claude-opus-5-6"
 
     # --- Termii: transactional email + SMS --------------------------------
     # Base URL: each Termii account has its own, shown on the dashboard.
