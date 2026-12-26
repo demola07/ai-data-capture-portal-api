@@ -1,12 +1,14 @@
 """Request/response shapes for sign-in, staff and editions. Field names match the portal's types."""
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, StringConstraints
 
 from .utils.auth import Role
 
 StaffStatus = Literal["pending", "active", "deactivated"]
+# One area they can help with: from the form's list, or in their own words
+Specialty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
 class StaffOut(BaseModel):
@@ -29,6 +31,8 @@ class StaffOut(BaseModel):
     specialties: list[str] = []
     editions: list[int] = Field(default_factory=list, validation_alias="edition_years")
     will_attend: bool = True
+    nationality: Optional[str] = None
+    attending_briefing: Optional[bool] = None  # null: never asked
     avatar_url: Optional[str] = Field(default=None, validation_alias="profile_image_url")
     has_password: bool = False
     created_at: datetime
@@ -69,8 +73,10 @@ class SignupIn(BaseModel):
     denomination: Optional[str] = Field(default=None, max_length=100)
     years_of_experience: int = Field(default=0, ge=0, le=80)
     has_certification: bool = False
-    specialties: list[str] = Field(default_factory=list, max_length=12)
+    specialties: list[Specialty] = Field(default_factory=list, max_length=20)
     will_attend: bool = True
+    nationality: Optional[str] = Field(default=None, max_length=60)
+    attending_briefing: Optional[bool] = None  # only asked until the briefing is over
 
     @field_validator("password")
     @classmethod
@@ -126,7 +132,7 @@ class StaffUpdateIn(BaseModel):
     status: Optional[StaffStatus] = None
     name: Optional[str] = Field(default=None, min_length=2, max_length=120)
     phone_number: Optional[str] = Field(default=None, max_length=30)
-    specialties: Optional[list[str]] = Field(default=None, max_length=12)
+    specialties: Optional[list[Specialty]] = Field(default=None, max_length=20)
     editions: Optional[list[int]] = None
 
 

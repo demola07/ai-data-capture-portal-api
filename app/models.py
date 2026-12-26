@@ -45,6 +45,8 @@ class Staff(Base):
     specialties = Column(ARRAY(String), nullable=False, server_default="{}")
     will_attend = Column(Boolean, nullable=False, server_default="true")
     is_available_for_training = Column(Boolean, nullable=False, server_default="true")
+    nationality = Column(String, nullable=True)
+    attending_briefing = Column(Boolean, nullable=True)  # null: never asked
     profile_image_url = Column(String, nullable=True)
     certificates = Column(String, nullable=True)  # JSON array of S3 URLs
     setup_token_hash = Column(String, nullable=True)

@@ -53,11 +53,15 @@ def me(current_user: models.Staff = Depends(oauth2.get_current_user)):
 
 # Profile fields the public join form may update on an existing account. Never
 # the email, password, role or approval status.
-_SIGNUP_PROFILE_FIELDS = ("name", "phone_number", "gender", "state", "country", "denomination", "years_of_experience", "has_certification", "specialties", "will_attend")
+_SIGNUP_PROFILE_FIELDS = ("name", "phone_number", "gender", "state", "country", "denomination", "years_of_experience", "has_certification", "specialties", "will_attend", "nationality", "attending_briefing")
+# Left as they are when the form doesn't send them (the briefing question goes away once it's over)
+_KEEP_IF_MISSING = ("nationality", "attending_briefing")
 
 
 def _apply_profile(staff: models.Staff, body: SignupIn) -> None:
     for key, value in body.model_dump(include=set(_SIGNUP_PROFILE_FIELDS)).items():
+        if value is None and key in _KEEP_IF_MISSING:
+            continue
         if key == "name":
             value = value.strip()
         setattr(staff, key, value)

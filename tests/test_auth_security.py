@@ -188,13 +188,16 @@ def test_signup_stores_the_whole_application(client, db):
             "phone_number": "08031234567",
             "years_of_experience": 4,
             "has_certification": True,
-            "specialties": ["Grief", "Marriage"],
+            "specialties": ["Grief", "Marriage", " Visa worries "],
             "denomination": "RCCG",
+            "nationality": "Ghana",
+            "attending_briefing": False,
         },
     )
     assert r.status_code == 201, r.text
     row = db.query(models.Staff).filter_by(email="grace@ymrtest.org").one()
-    assert row.status == "pending" and row.specialties == ["Grief", "Marriage"] and row.years_of_experience == 4
+    assert row.status == "pending" and row.specialties == ["Grief", "Marriage", "Visa worries"] and row.years_of_experience == 4
+    assert row.nationality == "Ghana" and row.attending_briefing is False
     # Applying again while waiting updates the same application, never a second account
     again = client.post("/api/auth/signup", json={"name": "Grace Updated", "email": "Grace@ymrtest.org", "password": "another-password", "phone_number": "08039999999"})
     assert again.status_code == 201 and again.json()["status"] == "pending"
@@ -202,6 +205,7 @@ def test_signup_stores_the_whole_application(client, db):
     rows = db.query(models.Staff).filter_by(email="grace@ymrtest.org").all()
     assert len(rows) == 1 and rows[0].name == "Grace Updated" and rows[0].phone_number == "08039999999" and rows[0].status == "pending"
     assert utils.verify("grace-password", rows[0].password)  # the password set first is kept
+    assert rows[0].nationality == "Ghana" and rows[0].attending_briefing is False  # not sent this time, so kept
 
 
 def _sent(monkeypatch):
