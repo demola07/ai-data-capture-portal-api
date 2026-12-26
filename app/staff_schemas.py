@@ -21,6 +21,8 @@ class StaffOut(BaseModel):
     status: StaffStatus
     state: Optional[str] = None
     country: Optional[str] = None
+    date_of_birth: Optional[str] = None  # stored as text; only older records have it
+    address: Optional[str] = None
     denomination: Optional[str] = None
     years_of_experience: int = 0
     has_certification: bool = False
