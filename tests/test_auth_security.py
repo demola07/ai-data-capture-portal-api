@@ -74,6 +74,17 @@ def test_counsellors_cannot_list_the_team(client, make_staff, login):
     assert client.get("/api/staff", headers=login(actor.email, pw)).status_code == 403
 
 
+def test_admins_see_a_team_members_full_profile(client, db, make_staff, login):
+    admin, pw = make_staff("admin")
+    counsellor, cpw = make_staff("user")
+    counsellor.date_of_birth, counsellor.address = "1990-05-04", "3 Church Street"
+    db.commit()
+    seen = client.get(f"/api/staff/{counsellor.id}", headers=login(admin.email, pw)).json()
+    assert (seen["date_of_birth"], seen["address"]) == ("1990-05-04", "3 Church Street")
+    assert "password" not in seen
+    assert client.get(f"/api/staff/{admin.id}", headers=login(counsellor.email, cpw)).status_code == 403
+
+
 def test_approval_lets_someone_sign_in(client, make_staff, login):
     admin, pw = make_staff("super-admin")
     pending, ppw = make_staff("user", status="pending")
