@@ -110,6 +110,8 @@ def _new_convert(db: Session, body: ConvertIn, actor: models.Staff) -> models.Co
     row = models.Convert(**data, edition=_edition(db, body.edition), follow_up_status="new")
     how = {"form-upload": "Captured from altar-call form (AI)", "web-form": "Submitted via the website", "manual": "Added manually", "import": "Imported"}[body.source]
     row.notes.append(note(actor, "created", how))
+    if body.unusable_email:
+        row.notes.append(note(actor, "note", f'Email to check: "{body.unusable_email}" isn\'t a complete address, so the email was left blank.'))
     db.add(row)
     return row
 

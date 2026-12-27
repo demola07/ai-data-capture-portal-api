@@ -212,3 +212,38 @@ def test_migrated_counsellees_have_references_and_status(db):
     rows = db.query(models.Counsellee).filter(models.Counsellee.name.in_(["Floodgates counsellee", "New Army counsellee"])).all()
     refs = {r.name: r.reference for r in rows}
     assert refs["Floodgates counsellee"].startswith("24FG-") and refs["New Army counsellee"].startswith("25NA-")
+
+
+# ---- cards with a badly written email -------------------------------------------------
+
+
+@pytest.mark.parametrize("email", ["ada@gmail", "ada.gmail.com", "ada@gmail,com", "ada @ gmail", "x" * 300])
+def test_a_bad_email_never_stops_cards_from_saving(client, as_role, email):
+    _, h = as_role("user")
+    cards = [{"name": "Good Email", "email": " Good@Mail.com "}, {"name": "Bad Email", "phone_number": "08030000000", "email": email, "source": "form-upload"}]
+    r = client.post("/api/converts/batch", json=cards, headers=h)
+    assert r.status_code == 201, r.text
+    good, bad = r.json()
+    assert good["email"].lower() == "good@mail.com" and not any("Email to check" in n["text"] for n in good["notes"])
+    assert bad["email"] is None and bad["phone_number"] == "08030000000"
+    (text,) = [n["text"] for n in bad["notes"] if "Email to check" in n["text"]]
+    assert email[:200] in text  # what was written is kept for someone to check
+
+
+@pytest.mark.parametrize("email", ["", "  ", "nil", "N/A", "None", "-", None])
+def test_no_email_is_saved_as_blank_without_a_note(client, as_role, email):
+    _, h = as_role("user")
+    r = client.post("/api/converts", json={"name": "No Email", "email": email}, headers=h)
+    assert r.status_code == 201, r.text
+    assert r.json()["email"] is None and [n["type"] for n in r.json()["notes"]] == ["created"]
+
+
+def test_the_note_on_a_bad_email_cannot_be_set_from_outside(client, as_role):
+    _, h = as_role("user")
+    r = client.post("/api/converts", json={"name": "Sneaky", "unusable_email": "x", "_unusable_email": "x"}, headers=h)
+    assert r.status_code == 201 and len(r.json()["notes"]) == 1
+
+
+def test_other_mistakes_are_still_refused(client, as_role):
+    _, h = as_role("user")
+    assert client.post("/api/converts/batch", json=[{"name": "X", "gender": "Robot", "email": "bad"}], headers=h).status_code == 422

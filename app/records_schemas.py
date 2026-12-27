@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, PrivateAttr, field_validator, model_validator, validate_email
 
 FollowUpStatus = Literal["new", "contacted", "connected", "discipled", "unreachable"]
 CounselleeStatus = Literal["pending", "assigned", "in-session", "follow-up", "resolved"]
@@ -103,11 +103,38 @@ class CounselleeOut(PersonOut):
 # ---- writes ---------------------------------------------------------------
 
 
+# What people write in the email box when they don't have one
+_NO_EMAIL = {"nil", "none", "null", "no", "na", "n/a", "n.a", "n.a.", "nill", "-", "--", "."}
+
+
 class ConvertIn(PersonFields):
+    """A convert's card. A badly written email never stops the card (or the others sent
+    with it) from being saved: it's left blank and kept as `unusable_email` for a note."""
+
     edition: Optional[int] = None  # defaults to the current edition
     online: bool = False
     availability_for_follow_up: bool = True
     source: Source = "manual"
+    _unusable_email: Optional[str] = PrivateAttr(default=None)
+
+    @property
+    def unusable_email(self) -> Optional[str]:
+        return self._unusable_email
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _keep_the_card(cls, data, handler):
+        unusable = None
+        if isinstance(data, dict) and isinstance(data.get("email"), str):
+            email = data["email"].strip()
+            try:
+                validate_email(email)
+            except ValueError:
+                data = {**data, "email": None}
+                unusable = email[:200] if email.lower() not in {"", *_NO_EMAIL} else None
+        card = handler(data)
+        card._unusable_email = unusable
+        return card
 
 
 class CounselleeIn(PersonFields):
